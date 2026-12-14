@@ -9,6 +9,8 @@ export const cs = {
     themeDarkShort: 'Tmavý',
     pausedBadge: 'POZASTAVENO',
     fullBonusBadge: 'Plný bonus',
+    ptsUnit: 'b.',
+    livePointsAria: 'Aktuální počet bodů: {total} b. (základ {base} + bonus {bonus})',
     remainingTimeAria: 'Zbývající čas',
     languageLabel: 'Jazyk rozhraní',
     connected: 'Připojeno',
@@ -225,7 +227,9 @@ export const cs = {
     jokersLeft: 'Zbývá žolíků',
     textAnswerLabel: 'Vaše odpověď',
     textAnswerPlaceholder: 'Napište odpověď…',
-    orderingInstructions: 'Seřaďte položky tažením nebo tlačítky Nahoru / Dolů (1 = první):',
+    orderingInstructions: 'Přetáhněte položky za úchyt do správného pořadí (1 = první). Pro posun stránky táhněte po textu.',
+    dragHandleAria: 'Přetáhnout položku {item} (pozice {position} z {total}). Klávesami Šipka nahoru/dolů změníte pořadí.',
+    orderingMovedAnnouncement: '{item} přesunuto na pozici {position} z {total}.',
     moveUp: 'Posunout výše',
     moveDown: 'Posunout níže',
     submitAnswer: 'Odeslat odpověď',
@@ -252,7 +256,16 @@ export const cs = {
     bonusTaskHistoryTitle: 'Vaše nahlášené úkoly',
     bonusTaskApproved: 'Schváleno',
     bonusTaskRejected: 'Zamítnuto',
-    gameFinishedTitle: 'Děkujeme za hru!'
+    gameFinishedTitle: 'Děkujeme za hru!',
+    keepAwakeOn: 'Obrazovka zůstane zapnutá (kliknutím vypnete)',
+    keepAwakeOff: 'Automatické zhasínání obrazovky (kliknutím zapnete udržení obrazovky)',
+    keepAwakePending: 'Obrazovka se udrží zapnutá po klepnutí (kliknutím aktivujete hned)',
+    keepAwakeUnsupported: 'Prohlížeč nepovolil udržet obrazovku zapnutou (zkuste HTTPS nebo vypněte úsporný režim)',
+    keepAwakeShortOn: 'Nevypínat',
+    keepAwakeShortOff: 'Zhasínání',
+    keepAwakeLobbyActive: 'Obrazovka zůstane během kvízu zapnutá',
+    keepAwakeLobbyPending: 'Klepněte pro udržení zapnuté obrazovky během kvízu',
+    keepAwakeLobbyUnsupported: 'Tip: pokud mobil zhasíná, prodlužte v nastavení automatické zamykání (úsporný režim blokuje zámek obrazovky)'
   }
 };
 

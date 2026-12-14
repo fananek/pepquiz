@@ -1,13 +1,12 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  ArrowDown,
-  ArrowUp,
   CheckCircle2,
   Clock,
   Edit3,
+  Eye,
+  EyeOff,
   Gift,
-  GripVertical,
   HelpCircle,
   KeyRound,
   LogOut,
@@ -30,12 +29,79 @@ import { AvatarBuilder } from '../components/AvatarBuilder';
 import { CountdownBar } from '../components/CountdownBar';
 import { LeaderboardView } from '../components/LeaderboardView';
 import { ModalDialog } from '../components/ModalDialog';
+import { SortableOrderList } from '../components/SortableOrderList';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { LanguageSwitcher } from '../components/LanguageSwitcher';
+import { useScreenWakeLock } from '../hooks/useScreenWakeLock';
 
 const TEAM_TOKEN_KEY = 'pubquiz-team-token';
 const DISMISSED_MSGS_KEY_PREFIX = 'pubquiz-dismissed-msgs:';
+const ANSWER_DRAFT_KEY_PREFIX = 'pubquiz-answer-draft:';
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+
+interface AnswerDraft {
+  selectedOption: string;
+  textAnswer: string;
+  orderedItems: string[];
+  useJoker: boolean;
+  submissionId: string;
+}
+
+function loadAnswerDraft(sessionId: string, questionId: string): AnswerDraft | null {
+  try {
+    const raw = sessionStorage.getItem(`${ANSWER_DRAFT_KEY_PREFIX}${sessionId}:${questionId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AnswerDraft>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      selectedOption: typeof parsed.selectedOption === 'string' ? parsed.selectedOption : '',
+      textAnswer: typeof parsed.textAnswer === 'string' ? parsed.textAnswer : '',
+      orderedItems: Array.isArray(parsed.orderedItems)
+        ? parsed.orderedItems.filter((x): x is string => typeof x === 'string')
+        : [],
+      useJoker: Boolean(parsed.useJoker),
+      submissionId: typeof parsed.submissionId === 'string' ? parsed.submissionId : ''
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveAnswerDraft(sessionId: string, questionId: string, draft: AnswerDraft) {
+  try {
+    sessionStorage.setItem(
+      `${ANSWER_DRAFT_KEY_PREFIX}${sessionId}:${questionId}`,
+      JSON.stringify(draft)
+    );
+  } catch {
+    // Ignore restricted storage
+  }
+}
+
+function clearAnswerDraft(sessionId: string, questionId: string) {
+  try {
+    sessionStorage.removeItem(`${ANSWER_DRAFT_KEY_PREFIX}${sessionId}:${questionId}`);
+  } catch {
+    // Ignore restricted storage
+  }
+}
+
+function clearAllAnswerDrafts() {
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const key = sessionStorage.key(i);
+      if (key && key.startsWith(ANSWER_DRAFT_KEY_PREFIX)) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore restricted storage
+  }
+}
 
 function loadDismissedMessageIds(sessionId: string, teamId: string): string[] {
   try {
@@ -111,6 +177,7 @@ export function PlayPage() {
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [sessionMissingNotice, setSessionMissingNotice] = useState<string | null>(null);
   const clientRef = useRef<QuizSignalRClient | null>(null);
+  const manualWakeRefreshRef = useRef<(() => void) | null>(null);
   const autoRejoinAttempted = useRef(false);
 
   // Answer state per active question
@@ -122,7 +189,6 @@ export function PlayPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitSeq, setSubmitSeq] = useState<number | null>(null);
-  const [dragIndex, setDragIndex] = useState<number | null>(null);
 
   // Pre-select jokers state
   const [preSelectedIds, setPreSelectedIds] = useState<string[]>([]);
@@ -140,6 +206,10 @@ export function PlayPage() {
   const currentQuestionId = gameState?.currentQuestion?.id ?? null;
   const activeSessionId = gameState?.sessionId ?? null;
   const activeTeamId = gameState?.self?.teamId ?? null;
+
+  // Keep mobile screen awake while joined in an active quiz (automatically released on Finished/leave)
+  const shouldKeepAwake = Boolean(token) && gameState?.state !== 'Finished';
+  const wakeLock = useScreenWakeLock(shouldKeepAwake);
 
   useEffect(() => {
     if (!activeSessionId || !activeTeamId) return;
@@ -250,6 +320,7 @@ export function PlayPage() {
       setToken(null);
       setGameState(null);
       persistToken(null);
+      clearAllAnswerDrafts();
       if (clearJoinCode) {
         setJoinCode('');
         setSearchParams({}, { replace: true });
@@ -312,40 +383,134 @@ export function PlayPage() {
     clientRef.current = client;
     void client.start();
 
-    // Immediately heal socket when a phone wakes up from sleep or regains Wi-Fi/LTE
-    const handleWakeUp = () => {
+    // Immediately heal socket + fetch fresh HTTP snapshot when a phone wakes up, unlocks, or regains Wi-Fi/LTE
+    let lastWakeRefreshAt = 0;
+    const triggerWakeRecovery = (force = false) => {
+      if (!active) return;
+      const now = Date.now();
+      if (!force && now - lastWakeRefreshAt < 800) return;
+      lastWakeRefreshAt = now;
+
+      void client.ensureConnected();
+
+      api
+        .getState(token)
+        .then((snap) => {
+          if (!active) return;
+          if (snap.self) {
+            setGameState(snap);
+            setPreSelectedIds(snap.self.preSelectedJokerQuestionIds);
+          }
+        })
+        .catch((err) => {
+          if (!active) return;
+          if (err instanceof ApiError && err.status === 401) {
+            handleConfirmedSessionInvalid('Platnost přihlášení vypršela. Připojte se zpět do svého týmu.');
+          }
+        });
+    };
+
+    manualWakeRefreshRef.current = () => triggerWakeRecovery(true);
+
+    const handleVisibilityWake = () => {
       if (document.visibilityState === 'visible') {
-        void client.ensureConnected();
+        triggerWakeRecovery(false);
+      }
+    };
+    const handlePageShow = () => {
+      if (document.visibilityState === 'visible') {
+        triggerWakeRecovery(false);
+      }
+    };
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') {
+        triggerWakeRecovery(false);
       }
     };
     const handleOnline = () => {
-      void client.ensureConnected();
+      triggerWakeRecovery(true);
     };
 
-    document.addEventListener('visibilitychange', handleWakeUp);
+    document.addEventListener('visibilitychange', handleVisibilityWake);
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('focus', handleFocus);
     window.addEventListener('online', handleOnline);
 
     return () => {
       active = false;
-      document.removeEventListener('visibilitychange', handleWakeUp);
+      document.removeEventListener('visibilitychange', handleVisibilityWake);
+      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('focus', handleFocus);
       window.removeEventListener('online', handleOnline);
+      manualWakeRefreshRef.current = null;
       clientRef.current = null;
       void client.stop();
     };
   }, [token]);
 
-  // Reset answer inputs cleanly whenever a NEW question opens
+  // Reset (or restore from sessionStorage draft after tab reload) answer inputs whenever a NEW question opens
   useEffect(() => {
     if (!currentQuestionId || !gameState?.currentQuestion) return;
     const q = gameState.currentQuestion;
-    setSelectedOption('');
-    setTextAnswer('');
-    setOrderedItems(q.type === 'Ordering' && q.options ? [...q.options] : []);
-    setUseJoker(false);
+    const draft = activeSessionId ? loadAnswerDraft(activeSessionId, currentQuestionId) : null;
+
+    const restoredOption =
+      q.type === 'MultipleChoice' && draft?.selectedOption && q.options?.includes(draft.selectedOption)
+        ? draft.selectedOption
+        : '';
+
+    const restoredText = q.type === 'TextInput' && draft?.textAnswer ? draft.textAnswer : '';
+
+    let restoredOrder: string[] = [];
+    if (q.type === 'Ordering' && q.options) {
+      const validDraftOrder =
+        draft?.orderedItems &&
+        draft.orderedItems.length === q.options.length &&
+        q.options.every((opt) => draft.orderedItems.includes(opt));
+      restoredOrder = validDraftOrder ? [...draft.orderedItems] : [...q.options];
+    }
+
+    setSelectedOption(restoredOption);
+    setTextAnswer(restoredText);
+    setOrderedItems(restoredOrder);
+    setUseJoker(Boolean(q.isFinalRound && draft?.useJoker));
     setSubmitError(null);
     setSubmitSeq(null);
-    setSubmissionId(`${currentQuestionId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-  }, [currentQuestionId]);
+    setSubmissionId(
+      draft?.submissionId ||
+        `${currentQuestionId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    );
+  }, [activeSessionId, currentQuestionId]);
+
+  // Preserve in-progress draft answers in sessionStorage so OS tab reloads after lock never lose typed input
+  useEffect(() => {
+    if (!activeSessionId || !currentQuestionId) return;
+    const isActiveDraftWindow =
+      gameState?.state === 'QuestionActive' && !gameState.self?.hasSubmittedCurrentQuestion;
+    if (isActiveDraftWindow) {
+      // Wait until the question-init/restore effect has committed a matching submissionId before saving
+      if (!submissionId.startsWith(`${currentQuestionId}-`)) return;
+      saveAnswerDraft(activeSessionId, currentQuestionId, {
+        selectedOption,
+        textAnswer,
+        orderedItems,
+        useJoker,
+        submissionId
+      });
+    } else if (gameState?.self?.hasSubmittedCurrentQuestion || gameState?.state !== 'QuestionReady') {
+      clearAnswerDraft(activeSessionId, currentQuestionId);
+    }
+  }, [
+    activeSessionId,
+    currentQuestionId,
+    gameState?.state,
+    gameState?.self?.hasSubmittedCurrentQuestion,
+    selectedOption,
+    textAnswer,
+    orderedItems,
+    useJoker,
+    submissionId
+  ]);
 
   const openEditProfile = () => {
     if (gameState?.self) {
@@ -359,6 +524,7 @@ export function PlayPage() {
 
   const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
+    wakeLock.acquireFromGesture();
     setJoinError(null);
     setSessionMissingNotice(null);
     setJoining(true);
@@ -374,6 +540,7 @@ export function PlayPage() {
       persistToken(res.token);
       setSearchParams({}, { replace: true });
     } catch (err) {
+      wakeLock.resync();
       setJoinError(err instanceof Error ? err.message : 'Připojení se nezdařilo.');
     } finally {
       setJoining(false);
@@ -382,6 +549,7 @@ export function PlayPage() {
 
   const handleRejoinByCode = async (e: React.FormEvent) => {
     e.preventDefault();
+    wakeLock.acquireFromGesture();
     setJoinError(null);
     setSessionMissingNotice(null);
     setJoining(true);
@@ -393,6 +561,7 @@ export function PlayPage() {
       persistToken(res.token);
       setSearchParams({}, { replace: true });
     } catch (err) {
+      wakeLock.resync();
       setJoinError(err instanceof Error ? err.message : 'Nepodařilo se obnovit tým.');
     } finally {
       setJoining(false);
@@ -400,6 +569,7 @@ export function PlayPage() {
   };
 
   const handleRejoinOfflineTeam = async (team: PublicTeamSummary) => {
+    wakeLock.acquireFromGesture();
     setJoinError(null);
     setJoining(true);
     try {
@@ -411,6 +581,7 @@ export function PlayPage() {
       persistToken(res.token);
       setSearchParams({}, { replace: true });
     } catch (err) {
+      wakeLock.resync();
       setJoinError(err instanceof Error ? err.message : 'Nepodařilo se připojit zpět.');
     } finally {
       setJoining(false);
@@ -441,6 +612,7 @@ export function PlayPage() {
     setToken(null);
     setGameState(null);
     persistToken(null);
+    clearAllAnswerDrafts();
   };
 
   const handleAnswerSubmit = async (e?: React.FormEvent) => {
@@ -488,14 +660,6 @@ export function PlayPage() {
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const moveOrderItem = (index: number, delta: -1 | 1) => {
-    const nextIdx = index + delta;
-    if (nextIdx < 0 || nextIdx >= orderedItems.length) return;
-    const copy = [...orderedItems];
-    [copy[index], copy[nextIdx]] = [copy[nextIdx], copy[index]];
-    setOrderedItems(copy);
   };
 
   const togglePreSelectJoker = (qId: string) => {
@@ -761,7 +925,13 @@ export function PlayPage() {
           <div className="flex flex-col gap-2">
             <button
               type="button"
-              onClick={() => void clientRef.current?.ensureConnected()}
+              onClick={() => {
+                if (manualWakeRefreshRef.current) {
+                  manualWakeRefreshRef.current();
+                } else {
+                  void clientRef.current?.ensureConnected();
+                }
+              }}
               className="btn-primary w-full"
             >
               <RefreshCw className="w-4 h-4" aria-hidden="true" />
@@ -779,6 +949,22 @@ export function PlayPage() {
   const self = gameState.self;
   const q = gameState.currentQuestion;
   const isFinalRound = gameState.currentRound?.isFinal ?? false;
+
+  const keepAwakeLabel = !wakeLock.preferred
+    ? t.play.keepAwakeOff
+    : wakeLock.status === 'active'
+      ? t.play.keepAwakeOn
+      : wakeLock.status === 'unsupported'
+        ? t.play.keepAwakeUnsupported
+        : t.play.keepAwakePending;
+
+  const handleKeepAwakeClick = () => {
+    if (wakeLock.preferred && wakeLock.status === 'pending') {
+      wakeLock.acquireFromGesture();
+      return;
+    }
+    wakeLock.toggle();
+  };
 
   return (
     <div className="min-h-screen flex flex-col pb-8">
@@ -808,9 +994,40 @@ export function PlayPage() {
           </button>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {gameState.state !== 'Finished' && (
+              <button
+                type="button"
+                onClick={handleKeepAwakeClick}
+                aria-pressed={wakeLock.preferred}
+                aria-label={keepAwakeLabel}
+                title={keepAwakeLabel}
+                className={`inline-flex items-center justify-center gap-1.5 text-xs font-bold px-2.5 py-2 min-h-[40px] rounded-xl border cursor-pointer transition-colors ${
+                  wakeLock.preferred && wakeLock.status === 'active'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/40'
+                    : wakeLock.preferred && wakeLock.status === 'pending'
+                      ? 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-default)]'
+                      : 'bg-[var(--bg-surface)] text-[var(--text-muted)] border-[var(--border-subtle)]'
+                }`}
+              >
+                {wakeLock.preferred ? (
+                  <Eye className="w-4 h-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <EyeOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline">
+                  {wakeLock.preferred ? t.play.keepAwakeShortOn : t.play.keepAwakeShortOff}
+                </span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => void clientRef.current?.ensureConnected()}
+              onClick={() => {
+                if (manualWakeRefreshRef.current) {
+                  manualWakeRefreshRef.current();
+                } else {
+                  void clientRef.current?.ensureConnected();
+                }
+              }}
               className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-full border-0 cursor-pointer ${
                 connStatus === 'connected'
                   ? 'bg-[var(--success-soft)] text-[var(--success)]'
@@ -916,6 +1133,34 @@ export function PlayPage() {
                 <strong className="font-mono text-sm text-[var(--text-primary)]">{self.recoveryCode}</strong>
               </div>
             </div>
+            {wakeLock.preferred && (
+              wakeLock.status === 'unsupported' ? (
+                <div
+                  role="status"
+                  className="w-full px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 bg-[var(--warning-soft)] border-[var(--warning)]/40 text-[var(--warning)]"
+                >
+                  <EyeOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{t.play.keepAwakeLobbyUnsupported}</span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleKeepAwakeClick}
+                  className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                    wakeLock.status === 'active'
+                      ? 'bg-[var(--accent-soft)]/70 border-[var(--accent)]/40 text-[var(--accent)]'
+                      : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  <Eye className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {wakeLock.status === 'active'
+                      ? t.play.keepAwakeLobbyActive
+                      : t.play.keepAwakeLobbyPending}
+                  </span>
+                </button>
+              )
+            )}
             <div className="flex gap-2 justify-center flex-wrap">
               <button type="button" onClick={openEditProfile} className="btn-primary">
                 <Edit3 className="w-4 h-4" aria-hidden="true" />
@@ -1151,9 +1396,11 @@ export function PlayPage() {
                 <span>
                   {t.screen.questionLabel} {q.questionNumberInRound}/{q.totalQuestionsInRound}
                 </span>
-                <span className="text-[var(--accent)]">
-                  {q.basePoints} b. {q.speedBonusMax > 0 ? `+${q.speedBonusMax}` : ''}
-                </span>
+                {q.isFinalRound && (
+                  <span className="px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] font-black">
+                    {t.screen.finalRoundBadge}
+                  </span>
+                )}
               </div>
 
               <CountdownBar
@@ -1163,6 +1410,13 @@ export function PlayPage() {
                 isPaused={q.isPaused}
                 pausedRemainingSeconds={q.pausedRemainingSeconds}
                 clockOffsetMs={clockOffsetMs}
+                basePoints={q.basePoints}
+                speedBonusMax={q.speedBonusMax}
+                jokerActive={Boolean(
+                  q.isFinalRound &&
+                    (self.currentQuestionJokerActive ||
+                      (!self.hasSubmittedCurrentQuestion && gameState.jokerMode === 'OnDemand' && useJoker))
+                )}
               />
 
               <h1 className="text-lg sm:text-xl font-black m-0 leading-snug">{q.text}</h1>
@@ -1293,58 +1547,11 @@ export function PlayPage() {
                 )}
 
                 {q.type === 'Ordering' && (
-                  <div className="surface-card p-4 space-y-3">
-                    <p className="text-sm font-semibold text-[var(--text-secondary)] m-0">
-                      {t.play.orderingInstructions}
-                    </p>
-                    <ol className="list-none p-0 m-0 space-y-2">
-                      {orderedItems.map((item, idx) => (
-                        <li
-                          key={item}
-                          draggable={!q.isPaused}
-                          onDragStart={() => setDragIndex(idx)}
-                          onDragOver={(e) => e.preventDefault()}
-                          onDrop={() => {
-                            if (dragIndex === null || dragIndex === idx) return;
-                            const next = [...orderedItems];
-                            const [moved] = next.splice(dragIndex, 1);
-                            next.splice(idx, 0, moved);
-                            setOrderedItems(next);
-                            setDragIndex(null);
-                          }}
-                          className="elevated-card p-3 flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <GripVertical className="w-4 h-4 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
-                            <span className="w-7 h-7 rounded-full bg-[var(--accent)] text-[var(--accent-text)] font-black text-sm flex items-center justify-center shrink-0">
-                              {idx + 1}
-                            </span>
-                            <span className="font-bold text-base leading-snug">{item}</span>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              disabled={idx === 0 || q.isPaused}
-                              onClick={() => moveOrderItem(idx, -1)}
-                              aria-label={`${t.play.moveUp}: ${item}`}
-                              className="btn-secondary !p-2 !min-h-[40px] !min-w-[40px]"
-                            >
-                              <ArrowUp className="w-4 h-4" aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={idx === orderedItems.length - 1 || q.isPaused}
-                              onClick={() => moveOrderItem(idx, 1)}
-                              aria-label={`${t.play.moveDown}: ${item}`}
-                              className="btn-secondary !p-2 !min-h-[40px] !min-w-[40px]"
-                            >
-                              <ArrowDown className="w-4 h-4" aria-hidden="true" />
-                            </button>
-                          </div>
-                        </li>
-                      ))}
-                    </ol>
-                  </div>
+                  <SortableOrderList
+                    items={orderedItems}
+                    onChange={setOrderedItems}
+                    disabled={q.isPaused}
+                  />
                 )}
 
                 {submitError && (

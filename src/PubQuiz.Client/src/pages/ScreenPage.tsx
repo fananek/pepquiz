@@ -568,9 +568,11 @@ export function ScreenPage() {
                   <span className="px-3.5 py-1.5 rounded-xl bg-[var(--bg-elevated)] font-bold text-base">
                     {t.questionTypes[q.type]}
                   </span>
-                  <span className="px-3.5 py-1.5 rounded-xl bg-[var(--bg-elevated)] font-bold text-base text-[var(--accent)]">
-                    {q.basePoints} b. {q.speedBonusMax > 0 ? `(+${q.speedBonusMax})` : ''}
-                  </span>
+                  {gameState.state === 'QuestionReady' && (
+                    <span className="px-3.5 py-1.5 rounded-xl bg-[var(--bg-elevated)] font-bold text-base text-[var(--accent)]">
+                      {q.basePoints} b. {q.speedBonusMax > 0 ? `(+${q.speedBonusMax})` : ''}
+                    </span>
+                  )}
                 </div>
 
                 {gameState.state === 'QuestionReady' ? (
@@ -596,6 +598,8 @@ export function ScreenPage() {
                   isPaused={q.isPaused}
                   pausedRemainingSeconds={q.pausedRemainingSeconds}
                   clockOffsetMs={clockOffsetMs}
+                  basePoints={q.basePoints}
+                  speedBonusMax={q.speedBonusMax}
                   large
                 />
               ) : (

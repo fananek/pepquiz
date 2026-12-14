@@ -313,7 +313,7 @@ app.Use((ctx, next) =>
         headers["X-Content-Type-Options"] = "nosniff";
         headers["X-Frame-Options"] = "DENY";
         headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
-        headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=(), payment=(), usb=(), focus-without-user-activation=()";
+        headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=(), payment=(), usb=(), focus-without-user-activation=(), screen-wake-lock=(self)";
         headers["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups";
         headers["Cross-Origin-Resource-Policy"] = "same-origin";
         headers["Reporting-Endpoints"] = """csp-endpoint="/api/security/csp-report" """;
@@ -324,12 +324,21 @@ app.Use((ctx, next) =>
             headers["Strict-Transport-Security"] = $"max-age={hstsMaxAge}";
         }
 
-        // Prevent caching of auth tokens, host secrets, and live session snapshots
+        // Prevent caching of auth tokens, host secrets, live session snapshots, and SPA HTML shell
+        var contentType = ctx.Response.ContentType ?? string.Empty;
         if (ctx.Request.Path.StartsWithSegments("/api/auth") ||
             ctx.Request.Path.StartsWithSegments("/api/state") ||
             ctx.Request.Path.StartsWithSegments("/api/host"))
         {
             headers["Cache-Control"] = "no-store";
+        }
+        else if (contentType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase))
+        {
+            headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
+        }
+        else if (ctx.Request.Path.StartsWithSegments("/assets"))
+        {
+            headers["Cache-Control"] = "public, max-age=31536000, immutable";
         }
 
         return Task.CompletedTask;

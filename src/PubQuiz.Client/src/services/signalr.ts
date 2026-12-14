@@ -30,6 +30,26 @@ export interface QuizSignalRClient {
   claimBonusTask: (taskId: string, note?: string | null) => Promise<{ success: boolean; error?: string }>;
 }
 
+const WAKE_PROBE_TIMEOUT_MS = 3500;
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error('Wake-up probe timed out'));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 export function createQuizSignalRClient(
   token: string,
   callbacks: {
@@ -52,6 +72,8 @@ export function createQuizSignalRClient(
   let retryTimer: number | null = null;
   let lastOneWayLatency: number | null = null;
   let stopped = false;
+  let forceRestarting = false;
+  let ensureInFlight: Promise<void> | null = null;
 
   const clearTimers = () => {
     if (syncTimer !== null) {
@@ -152,6 +174,9 @@ export function createQuizSignalRClient(
       callbacks.onStatus('disconnected');
       return;
     }
+    if (forceRestarting) {
+      return;
+    }
     // If automatic reconnect exhausted retries (e.g. phone slept 10 min), keep trying cleanly!
     callbacks.onStatus('reconnecting');
     retryTimer = window.setTimeout(() => {
@@ -159,29 +184,59 @@ export function createQuizSignalRClient(
     }, 2000);
   });
 
+  const runEnsureConnected = async () => {
+    if (stopped) return;
+    if (connection.state === HubConnectionState.Connected) {
+      try {
+        const snap = await withTimeout(
+          connection.invoke<GameStateBroadcast>('RequestStateSnapshot'),
+          WAKE_PROBE_TIMEOUT_MS
+        );
+        if (!stopped) {
+          callbacks.onState(snap);
+          void runClockSync();
+        }
+      } catch {
+        // Half-open / zombie WebSocket after mobile screen lock: force immediate recycle
+        if (stopped) return;
+        callbacks.onStatus('reconnecting');
+        forceRestarting = true;
+        try {
+          await connection.stop();
+        } catch {
+          // Ignore close errors on dead socket
+        } finally {
+          forceRestarting = false;
+        }
+        if (!stopped) {
+          await startLoop(1);
+        }
+      }
+    } else if (connection.state === HubConnectionState.Disconnected) {
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      await startLoop(1);
+    }
+  };
+
   return {
     connection,
     async start() {
       stopped = false;
       await startLoop(0);
     },
-    async ensureConnected() {
-      if (stopped) return;
-      if (connection.state === HubConnectionState.Connected) {
-        await runClockSync();
-        try {
-          const snap = await connection.invoke<GameStateBroadcast>('RequestStateSnapshot');
-          callbacks.onState(snap);
-        } catch {
-          // Will reconnect on close
+    ensureConnected() {
+      if (stopped) return Promise.resolve();
+      if (ensureInFlight) return ensureInFlight;
+      const task = runEnsureConnected().finally(() => {
+        if (ensureInFlight === task) {
+          ensureInFlight = null;
         }
-      } else if (connection.state === HubConnectionState.Disconnected) {
-        if (retryTimer !== null) {
-          window.clearTimeout(retryTimer);
-          retryTimer = null;
-        }
-        await startLoop(1);
-      }
+      });
+      ensureInFlight = task;
+      return task;
     },
     async stop() {
       stopped = true;

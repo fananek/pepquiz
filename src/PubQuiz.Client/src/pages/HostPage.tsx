@@ -1126,6 +1126,8 @@ export function HostPage() {
                   isPaused={q.isPaused}
                   pausedRemainingSeconds={q.pausedRemainingSeconds}
                   clockOffsetMs={clockOffsetMs}
+                  basePoints={q.basePoints}
+                  speedBonusMax={q.speedBonusMax}
                 />
               )}
 

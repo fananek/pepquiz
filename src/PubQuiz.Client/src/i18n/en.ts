@@ -11,6 +11,8 @@ export const en: TranslationDict = {
     themeDarkShort: 'Dark',
     pausedBadge: 'PAUSED',
     fullBonusBadge: 'Full bonus',
+    ptsUnit: 'pts',
+    livePointsAria: 'Current points: {total} pts (base {base} + bonus {bonus})',
     remainingTimeAria: 'Remaining time',
     languageLabel: 'Interface language',
     connected: 'Connected',
@@ -227,7 +229,9 @@ export const en: TranslationDict = {
     jokersLeft: 'Jokers left',
     textAnswerLabel: 'Your Answer',
     textAnswerPlaceholder: 'Type your answer…',
-    orderingInstructions: 'Reorder items by dragging or using Up / Down buttons (1 = first):',
+    orderingInstructions: 'Drag items by the handle into the right order (1 = first). Swipe the text area to scroll.',
+    dragHandleAria: 'Drag {item} (position {position} of {total}). Use Up/Down arrow keys to reorder.',
+    orderingMovedAnnouncement: 'Moved {item} to position {position} of {total}.',
     moveUp: 'Move up',
     moveDown: 'Move down',
     submitAnswer: 'Submit Answer',
@@ -254,6 +258,15 @@ export const en: TranslationDict = {
     bonusTaskHistoryTitle: 'Your reported challenges',
     bonusTaskApproved: 'Approved',
     bonusTaskRejected: 'Rejected',
-    gameFinishedTitle: 'Thanks for playing!'
+    gameFinishedTitle: 'Thanks for playing!',
+    keepAwakeOn: 'Keep screen awake is on (tap to disable)',
+    keepAwakeOff: 'Auto-lock enabled (tap to keep screen awake)',
+    keepAwakePending: 'Screen will stay awake on next tap (tap to activate now)',
+    keepAwakeUnsupported: 'Browser blocked keeping screen awake (try HTTPS or disable Low Power Mode)',
+    keepAwakeShortOn: 'Awake',
+    keepAwakeShortOff: 'Auto-lock',
+    keepAwakeLobbyActive: 'Screen will stay awake during the quiz',
+    keepAwakeLobbyPending: 'Tap to keep your screen awake during the quiz',
+    keepAwakeLobbyUnsupported: 'Tip: extend your phone’s auto-lock timeout if it dims (browser/power saver blocked Wake Lock)'
   }
 };
