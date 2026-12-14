@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.Json;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.FileProviders;
@@ -764,6 +765,245 @@ public sealed class GameEngineIntegrationTests : IDisposable
         Assert.Equal(2, reloadedTeam.ManualAdjustments.Count);
         Assert.Equal("Pozdní oprava bodování", reloadedTeam.ManualAdjustments[0].Reason);
         Assert.Equal("Uznaný překlep v otázce 2", reloadedTeam.ManualAdjustments[1].Reason);
+    }
+
+    [Fact]
+    public async Task QuizPackage_ExportAndImportZip_RoundTripsJsonMediaAndTranslationsWithoutOverwritingExisting()
+    {
+        var opts = Options.Create(new PubQuizOptions
+        {
+            QuizzesDirectory = Path.Combine(_tempRoot, "quizzes"),
+            StateDirectory = Path.Combine(_tempRoot, "state")
+        });
+        var repo = new QuizRepository(opts, new FakeHostEnvironment(_tempRoot), NullLogger<QuizRepository>.Instance);
+
+        // Attach custom media (SVG, PNG with valid header, VTT captions) and an EN translation to test-quiz
+        var quiz = repo.LoadQuiz("test-quiz")!;
+        quiz.Rounds[0].Questions[0].Media = new MediaAttachment
+        {
+            Type = "image",
+            Src = "media/logo.svg",
+            CaptionsSrc = "media/subs.vtt",
+            PlaybackMode = "duringQuestion"
+        };
+        Assert.True(repo.SaveQuiz(quiz).Success);
+
+        var svgBytes = System.Text.Encoding.UTF8.GetBytes("<svg xmlns='http://www.w3.org/2000/svg'><circle r='10'/></svg>");
+        var pngBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D };
+        var vttBytes = System.Text.Encoding.UTF8.GetBytes("WEBVTT\n\n00:00.000 --> 00:03.000\nHello\n");
+
+        var mediaDir = Path.Combine(_tempRoot, "quizzes", "test-quiz", "media");
+        Directory.CreateDirectory(mediaDir);
+        await File.WriteAllBytesAsync(Path.Combine(mediaDir, "logo.svg"), svgBytes);
+        await File.WriteAllBytesAsync(Path.Combine(mediaDir, "photo.png"), pngBytes);
+        await File.WriteAllBytesAsync(Path.Combine(mediaDir, "subs.vtt"), vttBytes);
+
+        var saveTr = repo.SaveTranslation("test-quiz", "en", new QuizTranslation
+        {
+            Language = "en",
+            Title = "Test Quiz EN",
+            Questions = new Dictionary<string, QuestionTranslation>
+            {
+                ["r1-q1"] = new() { Text = "Capital of Czechia?" }
+            }
+        });
+        Assert.True(saveTr.Success);
+
+        // Export to ZIP package
+        var (expOk, expErr, expStream, fileName) = await repo.ExportQuizPackageAsync("test-quiz");
+        Assert.True(expOk, expErr);
+        Assert.NotNull(expStream);
+        Assert.Equal("test-quiz.zip", fileName);
+
+        byte[] zipBytes;
+        await using (expStream)
+        {
+            using var ms = new MemoryStream();
+            await expStream.CopyToAsync(ms);
+            zipBytes = ms.ToArray();
+        }
+
+        // Verify ZIP entries contain quiz.json, all 3 media files, and en.json translation
+        using (var verifyZip = new ZipArchive(new MemoryStream(zipBytes), ZipArchiveMode.Read))
+        {
+            var names = verifyZip.Entries.Select(e => e.FullName).ToHashSet(StringComparer.Ordinal);
+            Assert.Contains("quiz.json", names);
+            Assert.Contains("media/logo.svg", names);
+            Assert.Contains("media/photo.png", names);
+            Assert.Contains("media/subs.vtt", names);
+            Assert.Contains("translations/en.json", names);
+        }
+
+        // Re-import while test-quiz already exists -> gets non-colliding slug and preserves all custom files
+        var (impOk, impErr, impRes) = await repo.ImportQuizPackageAsync(new MemoryStream(zipBytes), "test-quiz.zip");
+        Assert.True(impOk, impErr);
+        Assert.NotNull(impRes);
+        Assert.Equal("test-quiz", impRes.RenamedFromId);
+        Assert.Equal("test-quiz-import", impRes.Detail.Quiz.Id);
+        Assert.Equal(3, impRes.ImportedMediaCount);
+        Assert.Equal(1, impRes.ImportedTranslationsCount);
+        Assert.Contains("media/logo.svg", impRes.Detail.MediaFiles);
+        Assert.Contains("media/photo.png", impRes.Detail.MediaFiles);
+        Assert.Contains("media/subs.vtt", impRes.Detail.MediaFiles);
+
+        var extractedPngPath = repo.ResolveMediaFilePath("test-quiz-import", "media/photo.png");
+        Assert.NotNull(extractedPngPath);
+        Assert.Equal(pngBytes, await File.ReadAllBytesAsync(extractedPngPath!));
+
+        var loadedEn = repo.LoadQuiz("test-quiz-import", "en");
+        Assert.NotNull(loadedEn);
+        Assert.Equal("Test Quiz EN", loadedEn!.Title);
+        Assert.Equal("Capital of Czechia?", loadedEn.Rounds[0].Questions[0].Text);
+
+        // Delete original and re-import -> preserves original ID without renaming
+        Assert.True(repo.DeleteQuiz("test-quiz").Success);
+        var (impOk2, impErr2, impRes2) = await repo.ImportQuizPackageAsync(new MemoryStream(zipBytes), "test-quiz.zip");
+        Assert.True(impOk2, impErr2);
+        Assert.Null(impRes2!.RenamedFromId);
+        Assert.Equal("test-quiz", impRes2.Detail.Quiz.Id);
+    }
+
+    [Fact]
+    public async Task QuizPackage_ImportZip_UnwrapsFolderAndIgnoresMacOsJunk_AndSupportsLegacyJson()
+    {
+        var opts = Options.Create(new PubQuizOptions
+        {
+            QuizzesDirectory = Path.Combine(_tempRoot, "quizzes"),
+            StateDirectory = Path.Combine(_tempRoot, "state")
+        });
+        var repo = new QuizRepository(opts, new FakeHostEnvironment(_tempRoot), NullLogger<QuizRepository>.Instance);
+
+        var wrappedQuizJson = """
+        {
+          "id": "wrapped-quiz",
+          "title": "Zabaleny kviz",
+          "rounds": [
+            {
+              "roundNumber": 1,
+              "title": "Kolo 1",
+              "questions": [
+                {
+                  "id": "q1",
+                  "type": "TextInput",
+                  "text": "Co je na obrazku?",
+                  "correctAnswer": "Kruh",
+                  "media": { "type": "image", "src": "media/circle.svg", "playbackMode": "duringQuestion" }
+                }
+              ]
+            }
+          ]
+        }
+        """;
+
+        using var zipMs = new MemoryStream();
+        using (var archive = new ZipArchive(zipMs, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            WriteZipText(archive, "wrapped-folder/quiz.json", wrappedQuizJson);
+            WriteZipText(archive, "wrapped-folder/media/circle.svg", "<svg xmlns='http://www.w3.org/2000/svg'><circle r='5'/></svg>");
+            WriteZipText(archive, "__MACOSX/wrapped-folder/._quiz.json", "junk");
+            WriteZipText(archive, "wrapped-folder/.DS_Store", "junk");
+        }
+        zipMs.Position = 0;
+
+        var (ok, err, res) = await repo.ImportQuizPackageAsync(zipMs, "wrapped-folder.zip");
+        Assert.True(ok, err);
+        Assert.Equal("wrapped-quiz", res!.Detail.Quiz.Id);
+        Assert.Equal(1, res.ImportedMediaCount);
+        Assert.NotNull(repo.ResolveMediaFilePath("wrapped-quiz", "media/circle.svg"));
+
+        // Legacy standalone .json import still works seamlessly
+        var legacyJson = wrappedQuizJson.Replace("wrapped-quiz", "legacy-json-quiz");
+        using var jsonMs = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(legacyJson));
+        var (jsonOk, jsonErr, jsonRes) = await repo.ImportQuizPackageAsync(jsonMs, "legacy.json");
+        Assert.True(jsonOk, jsonErr);
+        Assert.Equal("legacy-json-quiz", jsonRes!.Detail.Quiz.Id);
+        Assert.Equal(0, jsonRes.ImportedMediaCount);
+    }
+
+    [Fact]
+    public async Task QuizPackage_ImportZip_RejectsZipSlipDisallowedExtensionsAndMaliciousMedia()
+    {
+        var opts = Options.Create(new PubQuizOptions
+        {
+            QuizzesDirectory = Path.Combine(_tempRoot, "quizzes"),
+            StateDirectory = Path.Combine(_tempRoot, "state")
+        });
+        var repo = new QuizRepository(opts, new FakeHostEnvironment(_tempRoot), NullLogger<QuizRepository>.Instance);
+
+        var validQuizJson = """
+        {
+          "id": "bad-pkg",
+          "title": "Bad Pkg",
+          "rounds": [
+            { "roundNumber": 1, "title": "R1", "questions": [{ "id": "q1", "type": "TextInput", "text": "Q?", "correctAnswer": "A" }] }
+          ]
+        }
+        """;
+
+        // 1. Zip Slip path traversal
+        using (var ms = new MemoryStream())
+        {
+            using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                WriteZipText(archive, "quiz.json", validQuizJson);
+                WriteZipText(archive, "../escape.txt", "pwned");
+            }
+            ms.Position = 0;
+            var (ok, _, _) = await repo.ImportQuizPackageAsync(ms, "slip.zip");
+            Assert.False(ok);
+            Assert.False(File.Exists(Path.Combine(_tempRoot, "escape.txt")));
+        }
+
+        // 2. Disallowed extension inside media/
+        using (var ms = new MemoryStream())
+        {
+            using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                WriteZipText(archive, "quiz.json", validQuizJson);
+                WriteZipText(archive, "media/evil.html", "<script>alert(1)</script>");
+            }
+            ms.Position = 0;
+            var (ok, _, _) = await repo.ImportQuizPackageAsync(ms, "html.zip");
+            Assert.False(ok);
+        }
+
+        // 3. XSS script inside SVG media
+        using (var ms = new MemoryStream())
+        {
+            using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                WriteZipText(archive, "quiz.json", validQuizJson);
+                WriteZipText(archive, "media/xss.svg", "<svg><script>alert(1)</script></svg>");
+            }
+            ms.Position = 0;
+            var (ok, _, _) = await repo.ImportQuizPackageAsync(ms, "xss.zip");
+            Assert.False(ok);
+        }
+
+        // 4. Disguised PNG (invalid magic bytes)
+        using (var ms = new MemoryStream())
+        {
+            using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                WriteZipText(archive, "quiz.json", validQuizJson);
+                WriteZipText(archive, "media/fake.png", "<html>not a png</html>");
+            }
+            ms.Position = 0;
+            var (ok, _, _) = await repo.ImportQuizPackageAsync(ms, "fake-png.zip");
+            Assert.False(ok);
+        }
+
+        // Ensure failed imports never leave partial quiz directories or .import-* staging folders behind
+        Assert.False(Directory.Exists(Path.Combine(_tempRoot, "quizzes", "bad-pkg")));
+        var stagingLeftovers = Directory.GetDirectories(Path.Combine(_tempRoot, "quizzes"), ".import-*");
+        Assert.Empty(stagingLeftovers);
+    }
+
+    private static void WriteZipText(ZipArchive archive, string entryName, string content)
+    {
+        var entry = archive.CreateEntry(entryName);
+        using var writer = new StreamWriter(entry.Open());
+        writer.Write(content);
     }
 
     private static Microsoft.AspNetCore.Http.IFormFile CreateFormFile(string fileName, string content)

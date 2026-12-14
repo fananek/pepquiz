@@ -6,6 +6,7 @@ import type {
   GameStateBroadcast,
   PublicTeamSummary,
   QuizDesignerDetail,
+  QuizImportResult,
   QuizSummary
 } from '../types/quiz';
 
@@ -294,6 +295,61 @@ export const api = {
         { method: 'POST', body: JSON.stringify({ newId, newTitle }) },
         token
       );
+    },
+    async exportQuizPackage(token: string, quizId: string): Promise<{ blob: Blob; fileName: string }> {
+      const res = await fetch(`/api/host/designer/quizzes/${encodeURIComponent(quizId)}/export`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!res.ok) {
+        let message = `HTTP ${res.status}`;
+        try {
+          const data = await res.json();
+          if (data && typeof data === 'object' && 'error' in data) {
+            message = String((data as { error: unknown }).error);
+          }
+        } catch {
+          // Ignore non-JSON error body
+        }
+        throw new ApiError(message, res.status);
+      }
+
+      const disposition = res.headers.get('Content-Disposition') ?? '';
+      const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+      const basicMatch = /filename="?([^";]+)"?/i.exec(disposition);
+      const fileName = utf8Match
+        ? decodeURIComponent(utf8Match[1])
+        : basicMatch
+          ? basicMatch[1]
+          : `${quizId}.zip`;
+
+      return { blob: await res.blob(), fileName };
+    },
+    async importQuizPackage(token: string, file: File): Promise<QuizImportResult> {
+      const form = new FormData();
+      form.append('file', file);
+      const res = await fetch('/api/host/designer/quizzes/import', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: form
+      });
+      const text = await res.text();
+      let data: unknown = null;
+      if (text) {
+        try {
+          data = JSON.parse(text);
+        } catch {
+          data = text;
+        }
+      }
+      if (!res.ok) {
+        const msg =
+          typeof data === 'object' && data !== null && 'error' in data
+            ? String((data as { error: unknown }).error)
+            : `HTTP ${res.status}`;
+        throw new ApiError(msg, res.status);
+      }
+      return data as QuizImportResult;
     },
     async uploadMedia(token: string, quizId: string, file: File): Promise<{ src: string; mediaFiles: string[] }> {
       const form = new FormData();

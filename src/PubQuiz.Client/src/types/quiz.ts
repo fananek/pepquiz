@@ -366,6 +366,13 @@ export interface QuizDesignerDetail {
   translations: Record<string, DesignerTranslation>;
 }
 
+export interface QuizImportResult {
+  detail: QuizDesignerDetail;
+  importedMediaCount: number;
+  importedTranslationsCount: number;
+  renamedFromId?: string | null;
+}
+
 export interface AuthTokenResponse {
   token: string;
   role: string;

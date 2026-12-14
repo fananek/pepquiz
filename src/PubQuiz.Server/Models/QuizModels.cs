@@ -156,3 +156,10 @@ public sealed record DuplicateQuizRequest(
     string NewId,
     string NewTitle
 );
+
+public sealed record QuizImportResultDto(
+    QuizDesignerDetailDto Detail,
+    int ImportedMediaCount,
+    int ImportedTranslationsCount,
+    string? RenamedFromId
+);

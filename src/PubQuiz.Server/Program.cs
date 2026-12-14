@@ -7,6 +7,7 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -741,6 +742,48 @@ designerApi.MapPost("/quizzes/{quizId}/duplicate", (string quizId, DuplicateQuiz
         return Results.BadRequest(new { error = err ?? "Duplikace se nezdařila." });
     return Results.Ok(repo.LoadDesignerDetail(copy.Id));
 });
+
+designerApi.MapGet("/quizzes/{quizId}/export", async (string quizId, QuizRepository repo) =>
+{
+    var (ok, err, stream, fileName) = await repo.ExportQuizPackageAsync(quizId);
+    if (!ok || stream is null || fileName is null)
+        return Results.NotFound(new { error = err ?? "Kvíz nebyl nalezen." });
+
+    return Results.File(stream, "application/zip", fileDownloadName: fileName);
+});
+
+designerApi.MapPost("/quizzes/import", async (HttpRequest request, QuizRepository repo) =>
+{
+    if (!request.HasFormContentType)
+        return Results.BadRequest(new { error = "Očekáván multipart/form-data požadavek." });
+
+    var formOptions = new FormOptions
+    {
+        MultipartBodyLengthLimit = 210L * 1024 * 1024
+    };
+    IFormCollection form;
+    try
+    {
+        form = await new FormFeature(request, formOptions).ReadFormAsync(request.HttpContext.RequestAborted);
+    }
+    catch (InvalidDataException)
+    {
+        return Results.BadRequest(new { error = "Importovaný balíček překračuje maximální povolenou velikost (200 MB) nebo je poškozený." });
+    }
+
+    var file = form.Files.GetFile("file") ?? form.Files.FirstOrDefault();
+    if (file is null)
+        return Results.BadRequest(new { error = "Nebyl přiložen žádný soubor k importu." });
+
+    await using var stream = file.OpenReadStream();
+    var (ok, err, result) = await repo.ImportQuizPackageAsync(stream, file.FileName);
+    if (!ok || result is null)
+        return Results.BadRequest(new { error = err ?? "Import balíčku se nezdařil." });
+
+    return Results.Ok(result);
+})
+.WithMetadata(new RequestSizeLimitAttribute(210 * 1024 * 1024))
+.DisableAntiforgery();
 
 designerApi.MapPost("/quizzes/{quizId}/media", async (string quizId, HttpRequest request, QuizRepository repo) =>
 {

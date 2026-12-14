@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -30,6 +31,17 @@ public sealed partial class QuizRepository
         ".mp4", ".webm", ".vtt"
     };
 
+    private static readonly HashSet<string> PreCompressedMediaExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".webp", ".gif",
+        ".mp3", ".ogg", ".m4a", ".mp4", ".webm"
+    };
+
+    private const int MaxImportArchiveEntries = 300;
+    private const long MaxImportJsonEntryBytes = 5L * 1024 * 1024;
+    private const long MaxImportMediaFileBytes = 50L * 1024 * 1024;
+    private const long MaxImportTotalBytes = 250L * 1024 * 1024;
+
     private readonly string _quizzesRoot;
     private readonly ILogger<QuizRepository> _logger;
 
@@ -54,6 +66,10 @@ public sealed partial class QuizRepository
 
         foreach (var dir in Directory.GetDirectories(_quizzesRoot).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
         {
+            var dirName = Path.GetFileName(dir);
+            if (string.IsNullOrEmpty(dirName) || dirName.StartsWith('.'))
+                continue;
+
             var quizJsonPath = Path.Combine(dir, "quiz.json");
             if (!File.Exists(quizJsonPath))
                 continue;
@@ -170,17 +186,36 @@ public sealed partial class QuizRepository
 
     public (bool Success, string? Error, QuizPackage? Saved) SaveQuiz(QuizPackage quiz)
     {
+        var (valid, validationError, slug) = ValidateAndNormalizeQuiz(quiz);
+        if (!valid)
+            return (false, validationError, null);
+
+        var dir = Path.Combine(_quizzesRoot, slug);
+        Directory.CreateDirectory(dir);
+        Directory.CreateDirectory(Path.Combine(dir, "media"));
+
+        var targetPath = Path.Combine(dir, "quiz.json");
+        var tempPath = targetPath + ".tmp";
+        File.WriteAllText(tempPath, JsonSerializer.Serialize(quiz, WriteJsonOptions));
+        File.Move(tempPath, targetPath, overwrite: true);
+
+        quiz.AvailableLanguages = DiscoverLanguages(dir, quiz.DefaultLanguage);
+        return (true, null, quiz);
+    }
+
+    private static (bool Success, string? Error, string Slug) ValidateAndNormalizeQuiz(QuizPackage quiz)
+    {
         var slug = NormalizeSlug(quiz.Id);
         if (string.IsNullOrWhiteSpace(slug) || slug == "schema")
-            return (false, "Neplatné ID kvízu. Použijte malá písmena, číslice a pomlčky (např. muj-kviz-01).", null);
+            return (false, "Neplatné ID kvízu. Použijte malá písmena, číslice a pomlčky (např. muj-kviz-01).", string.Empty);
 
         if (string.IsNullOrWhiteSpace(quiz.Title))
-            return (false, "Název kvízu nemůže být prázdný.", null);
+            return (false, "Název kvízu nemůže být prázdný.", string.Empty);
 
         if (quiz.Rounds is null || quiz.Rounds.Count == 0)
-            return (false, "Kvíz musí obsahovat alespoň jedno kolo.", null);
+            return (false, "Kvíz musí obsahovat alespoň jedno kolo.", string.Empty);
         if (quiz.Rounds.Count > 50)
-            return (false, "Kvíz může obsahovat maximálně 50 kol.", null);
+            return (false, "Kvíz může obsahovat maximálně 50 kol.", string.Empty);
 
         var seenQuestionIds = new HashSet<string>(StringComparer.Ordinal);
         for (var rIdx = 0; rIdx < quiz.Rounds.Count; rIdx++)
@@ -188,11 +223,11 @@ public sealed partial class QuizRepository
             var round = quiz.Rounds[rIdx];
             round.RoundNumber = rIdx + 1;
             if (string.IsNullOrWhiteSpace(round.Title))
-                return (false, $"Kolo {round.RoundNumber} nemá vyplněný název.", null);
+                return (false, $"Kolo {round.RoundNumber} nemá vyplněný název.", string.Empty);
             if (round.Questions is null || round.Questions.Count == 0)
-                return (false, $"Kolo {round.RoundNumber} musí obsahovat alespoň jednu otázku.", null);
+                return (false, $"Kolo {round.RoundNumber} musí obsahovat alespoň jednu otázku.", string.Empty);
             if (round.Questions.Count > 200)
-                return (false, $"Kolo {round.RoundNumber} může obsahovat maximálně 200 otázek.", null);
+                return (false, $"Kolo {round.RoundNumber} může obsahovat maximálně 200 otázek.", string.Empty);
 
             for (var qIdx = 0; qIdx < round.Questions.Count; qIdx++)
             {
@@ -202,21 +237,21 @@ public sealed partial class QuizRepository
                 if (!seenQuestionIds.Add(q.Id))
                     q.Id = $"r{round.RoundNumber}-q{qIdx + 1}-{Guid.NewGuid().ToString("N")[..4]}";
                 if (string.IsNullOrWhiteSpace(q.Text))
-                    return (false, $"Otázka {qIdx + 1} v kole {round.RoundNumber} nemá text.", null);
+                    return (false, $"Otázka {qIdx + 1} v kole {round.RoundNumber} nemá text.", string.Empty);
 
                 if (q.Media is not null)
                 {
                     if (!IsSafeMediaReference(q.Media.Src, q.Media.Type))
-                        return (false, $"Otázka '{q.Text}' má nepovolenou URL nebo cestu k médiu (povoleny jsou relativní cesty, http/https a YouTube ID).", null);
+                        return (false, $"Otázka '{q.Text}' má nepovolenou URL nebo cestu k médiu (povoleny jsou relativní cesty, http/https a YouTube ID).", string.Empty);
                     if (!string.IsNullOrWhiteSpace(q.Media.CaptionsSrc) && !IsSafeMediaReference(q.Media.CaptionsSrc, "captions"))
-                        return (false, $"Otázka '{q.Text}' má nepovolenou cestu k titulkům.", null);
+                        return (false, $"Otázka '{q.Text}' má nepovolenou cestu k titulkům.", string.Empty);
                 }
 
                 if (q.Type == QuestionType.MultipleChoice)
                 {
                     var cleanOpts = (q.Options ?? []).Where(o => !string.IsNullOrWhiteSpace(o)).Select(o => o.Trim()).ToList();
                     if (cleanOpts.Count < 2)
-                        return (false, $"Otázka '{q.Text}' musí mít alespoň 2 možnosti.", null);
+                        return (false, $"Otázka '{q.Text}' musí mít alespoň 2 možnosti.", string.Empty);
                     q.Options = cleanOpts;
                     if (string.IsNullOrWhiteSpace(q.CorrectAnswer) || !cleanOpts.Contains(q.CorrectAnswer))
                         q.CorrectAnswer = cleanOpts[0];
@@ -225,7 +260,7 @@ public sealed partial class QuizRepository
                 {
                     var cleanOrder = q.GetEffectiveCorrectOrder().Where(o => !string.IsNullOrWhiteSpace(o)).Select(o => o.Trim()).ToList();
                     if (cleanOrder.Count < 2)
-                        return (false, $"Řadicí otázka '{q.Text}' musí mít alespoň 2 položky.", null);
+                        return (false, $"Řadicí otázka '{q.Text}' musí mít alespoň 2 položky.", string.Empty);
                     q.Options = cleanOrder;
                     q.CorrectOrder = cleanOrder;
                     if (string.IsNullOrWhiteSpace(q.CorrectAnswer))
@@ -234,7 +269,7 @@ public sealed partial class QuizRepository
                 else if (q.Type == QuestionType.TextInput)
                 {
                     if (string.IsNullOrWhiteSpace(q.CorrectAnswer) && (q.AcceptedAnswers is null || q.AcceptedAnswers.Count == 0))
-                        return (false, $"Otevřená otázka '{q.Text}' musí mít vyplněnou správnou odpověď.", null);
+                        return (false, $"Otevřená otázka '{q.Text}' musí mít vyplněnou správnou odpověď.", string.Empty);
                 }
             }
         }
@@ -245,14 +280,14 @@ public sealed partial class QuizRepository
 
         quiz.BonusTasks ??= [];
         if (quiz.BonusTasks.Count > 30)
-            return (false, "Kvíz může obsahovat maximálně 30 bonusových úkolů.", null);
+            return (false, "Kvíz může obsahovat maximálně 30 bonusových úkolů.", string.Empty);
 
         var seenTaskIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var tIdx = 0; tIdx < quiz.BonusTasks.Count; tIdx++)
         {
             var task = quiz.BonusTasks[tIdx];
             if (string.IsNullOrWhiteSpace(task.Title))
-                return (false, $"Bonusový úkol #{tIdx + 1} nemá vyplněný název.", null);
+                return (false, $"Bonusový úkol #{tIdx + 1} nemá vyplněný název.", string.Empty);
 
             task.Title = task.Title.Trim();
             task.Description = string.IsNullOrWhiteSpace(task.Description) ? null : task.Description.Trim();
@@ -267,17 +302,7 @@ public sealed partial class QuizRepository
             task.Id = cleanTaskId;
         }
 
-        var dir = Path.Combine(_quizzesRoot, slug);
-        Directory.CreateDirectory(dir);
-        Directory.CreateDirectory(Path.Combine(dir, "media"));
-
-        var targetPath = Path.Combine(dir, "quiz.json");
-        var tempPath = targetPath + ".tmp";
-        File.WriteAllText(tempPath, JsonSerializer.Serialize(quiz, WriteJsonOptions));
-        File.Move(tempPath, targetPath, overwrite: true);
-
-        quiz.AvailableLanguages = DiscoverLanguages(dir, quiz.DefaultLanguage);
-        return (true, null, quiz);
+        return (true, null, slug);
     }
 
     public (bool Success, string? Error) DeleteQuiz(string quizId)
@@ -320,6 +345,583 @@ public sealed partial class QuizRepository
 
         var saved = SaveQuiz(sourceQuiz);
         return saved;
+    }
+
+    public async Task<(bool Success, string? Error, Stream? PackageStream, string? FileName)> ExportQuizPackageAsync(string quizId)
+    {
+        if (!IsSafeSegment(quizId) || quizId == "schema")
+            return (false, "Neplatné ID kvízu.", null, null);
+
+        var dir = Path.Combine(_quizzesRoot, quizId);
+        if (!Directory.Exists(dir))
+            return (false, "Kvíz nebyl nalezen.", null, null);
+
+        var quiz = LoadRawQuiz(dir);
+        if (quiz is null)
+            return (false, "Nepodařilo se načíst soubor quiz.json.", null, null);
+
+        var tempZipPath = Path.Combine(Path.GetTempPath(), $"pubquiz-export-{Guid.NewGuid():N}.zip");
+        try
+        {
+            await using (var createStream = new FileStream(tempZipPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 64 * 1024, useAsync: true))
+            using (var archive = new ZipArchive(createStream, ZipArchiveMode.Create, leaveOpen: false))
+            {
+                // 1. Main quiz.json
+                var quizEntry = archive.CreateEntry("quiz.json", CompressionLevel.Optimal);
+                await using (var entryStream = quizEntry.Open())
+                {
+                    await JsonSerializer.SerializeAsync(entryStream, quiz, WriteJsonOptions);
+                }
+
+                // 2. All allowed local media files in media/
+                var mediaDir = Path.Combine(dir, "media");
+                if (Directory.Exists(mediaDir))
+                {
+                    foreach (var mediaPath in Directory.GetFiles(mediaDir).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+                    {
+                        var fileName = Path.GetFileName(mediaPath);
+                        var ext = Path.GetExtension(fileName);
+                        if (!IsSafeSegment(fileName) || string.IsNullOrWhiteSpace(ext) || !AllowedMediaExtensions.Contains(ext))
+                            continue;
+
+                        var level = PreCompressedMediaExtensions.Contains(ext)
+                            ? CompressionLevel.NoCompression
+                            : CompressionLevel.Optimal;
+                        var mediaEntry = archive.CreateEntry($"media/{fileName}", level);
+                        await using var entryStream = mediaEntry.Open();
+                        await using var fileStream = new FileStream(mediaPath, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, useAsync: true);
+                        await fileStream.CopyToAsync(entryStream);
+                    }
+                }
+
+                // 3. All translations in translations/*.json
+                var transDir = Path.Combine(dir, "translations");
+                if (Directory.Exists(transDir))
+                {
+                    foreach (var transPath in Directory.GetFiles(transDir, "*.json").OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+                    {
+                        var fileName = Path.GetFileName(transPath);
+                        var lang = Path.GetFileNameWithoutExtension(fileName);
+                        if (!IsSafeSegment(lang))
+                            continue;
+
+                        var transEntry = archive.CreateEntry($"translations/{lang}.json", CompressionLevel.Optimal);
+                        await using var entryStream = transEntry.Open();
+                        await using var fileStream = new FileStream(transPath, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, useAsync: true);
+                        await fileStream.CopyToAsync(entryStream);
+                    }
+                }
+            }
+
+            var downloadStream = new FileStream(
+                tempZipPath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                64 * 1024,
+                FileOptions.DeleteOnClose | FileOptions.Asynchronous);
+
+            return (true, null, downloadStream, $"{quiz.Id}.zip");
+        }
+        catch (Exception ex)
+        {
+            TryDeleteFile(tempZipPath);
+            _logger.LogError(ex, "Failed to export quiz package {QuizId}", quizId);
+            return (false, "Export balíčku se nezdařil.", null, null);
+        }
+    }
+
+    public async Task<(bool Success, string? Error, QuizImportResultDto? Result)> ImportQuizPackageAsync(
+        Stream inputStream,
+        string originalFileName)
+    {
+        var tempUploadPath = Path.Combine(Path.GetTempPath(), $"pubquiz-import-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            long uploadedBytes = 0;
+            var magicHeader = new byte[4];
+            var magicRead = 0;
+
+            await using (var tempFs = new FileStream(tempUploadPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 64 * 1024, useAsync: true))
+            {
+                var buffer = new byte[64 * 1024];
+                int read;
+                while ((read = await inputStream.ReadAsync(buffer)) > 0)
+                {
+                    if (magicRead < 4)
+                    {
+                        var take = Math.Min(4 - magicRead, read);
+                        Array.Copy(buffer, 0, magicHeader, magicRead, take);
+                        magicRead += take;
+                    }
+
+                    uploadedBytes += read;
+                    if (uploadedBytes > MaxImportTotalBytes)
+                        return (false, $"Importovaný soubor překračuje maximální povolenou velikost ({MaxImportTotalBytes / (1024 * 1024)} MB).", null);
+
+                    await tempFs.WriteAsync(buffer.AsMemory(0, read));
+                }
+            }
+
+            if (uploadedBytes == 0)
+                return (false, "Importovaný soubor je prázdný.", null);
+
+            var isZip = (magicRead >= 4 && magicHeader[0] == 0x50 && magicHeader[1] == 0x4B &&
+                         (magicHeader[2] == 0x03 || magicHeader[2] == 0x05 || magicHeader[2] == 0x07))
+                        || originalFileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+
+            if (!isZip)
+            {
+                return await ImportLegacyJsonFileAsync(tempUploadPath, uploadedBytes, originalFileName);
+            }
+
+            return await ImportZipArchiveFileAsync(tempUploadPath, originalFileName);
+        }
+        finally
+        {
+            TryDeleteFile(tempUploadPath);
+        }
+    }
+
+    private async Task<(bool Success, string? Error, QuizImportResultDto? Result)> ImportLegacyJsonFileAsync(
+        string tempJsonPath,
+        long fileBytes,
+        string originalFileName)
+    {
+        if (fileBytes > MaxImportJsonEntryBytes)
+            return (false, "JSON soubor je příliš velký (max. 5 MB).", null);
+
+        QuizPackage? quiz;
+        try
+        {
+            var json = await File.ReadAllTextAsync(tempJsonPath);
+            quiz = JsonSerializer.Deserialize<QuizPackage>(json, ReadJsonOptions);
+        }
+        catch
+        {
+            return (false, "Soubor není platný JSON ani ZIP balíček kvízu.", null);
+        }
+
+        if (quiz is null)
+            return (false, "Soubor neobsahuje platnou definici kvízu.", null);
+
+        var (finalSlug, renamedFromId) = ResolveImportSlug(quiz, originalFileName);
+        quiz.Id = finalSlug;
+
+        var (savedOk, savedErr, savedQuiz) = SaveQuiz(quiz);
+        if (!savedOk || savedQuiz is null)
+            return (false, savedErr ?? "Nepodařilo se uložit importovaný kvíz.", null);
+
+        var detail = LoadDesignerDetail(savedQuiz.Id);
+        if (detail is null)
+            return (false, "Importovaný kvíz se nepodařilo načíst.", null);
+
+        return (true, null, new QuizImportResultDto(detail, 0, 0, renamedFromId));
+    }
+
+    private async Task<(bool Success, string? Error, QuizImportResultDto? Result)> ImportZipArchiveFileAsync(
+        string tempZipPath,
+        string originalFileName)
+    {
+        var stagingDir = Path.Combine(_quizzesRoot, $".import-{Guid.NewGuid():N}");
+        try
+        {
+            using var zipFs = new FileStream(tempZipPath, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024);
+            ZipArchive archive;
+            try
+            {
+                archive = new ZipArchive(zipFs, ZipArchiveMode.Read, leaveOpen: false);
+            }
+            catch (InvalidDataException)
+            {
+                return (false, "Soubor není platný ZIP archiv.", null);
+            }
+
+            using (archive)
+            {
+                if (archive.Entries.Count == 0)
+                    return (false, "ZIP balíček je prázdný.", null);
+                if (archive.Entries.Count > MaxImportArchiveEntries)
+                    return (false, $"ZIP balíček obsahuje příliš mnoho položek (max. {MaxImportArchiveEntries}).", null);
+
+                var normalizedEntries = new List<(ZipArchiveEntry Entry, string Path)>();
+                foreach (var entry in archive.Entries)
+                {
+                    if (string.IsNullOrEmpty(entry.FullName))
+                        continue;
+
+                    var norm = entry.FullName.Replace('\\', '/');
+                    while (norm.StartsWith("./", StringComparison.Ordinal))
+                        norm = norm[2..];
+
+                    if (string.IsNullOrWhiteSpace(norm) || norm.EndsWith('/'))
+                        continue;
+
+                    if (norm.StartsWith('/') || norm.Contains("..", StringComparison.Ordinal) ||
+                        norm.Contains(':') || norm.Contains('\0'))
+                    {
+                        return (false, $"Archiv obsahuje nepovolenou cestu souboru: {entry.FullName}", null);
+                    }
+
+                    // Ignore OS archive metadata junk
+                    if (IsArchiveMetadataJunk(norm))
+                        continue;
+
+                    normalizedEntries.Add((entry, norm));
+                }
+
+                if (normalizedEntries.Count == 0)
+                    return (false, "ZIP balíček neobsahuje žádné platné soubory.", null);
+
+                // If the user zipped a folder (e.g. my-quiz/quiz.json, my-quiz/media/...), unwrap the single root folder
+                var hasRootQuizJson = normalizedEntries.Any(e => string.Equals(e.Path, "quiz.json", StringComparison.OrdinalIgnoreCase));
+                if (!hasRootQuizJson)
+                {
+                    var firstSegments = normalizedEntries
+                        .Select(e =>
+                        {
+                            var slash = e.Path.IndexOf('/');
+                            return slash > 0 ? e.Path[..slash] : string.Empty;
+                        })
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+
+                    if (firstSegments.Count == 1 && !string.IsNullOrEmpty(firstSegments[0]))
+                    {
+                        var prefix = firstSegments[0] + "/";
+                        var unwrapped = normalizedEntries
+                            .Select(e => (e.Entry, Path: e.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? e.Path[prefix.Length..] : e.Path))
+                            .ToList();
+
+                        if (unwrapped.Any(e => string.Equals(e.Path, "quiz.json", StringComparison.OrdinalIgnoreCase)))
+                            normalizedEntries = unwrapped;
+                    }
+                }
+
+                var quizEntryTuple = normalizedEntries.FirstOrDefault(e => string.Equals(e.Path, "quiz.json", StringComparison.OrdinalIgnoreCase));
+                if (quizEntryTuple.Entry is null)
+                    return (false, "ZIP balíček neobsahuje hlavní soubor quiz.json.", null);
+
+                long totalExtracted = 0;
+
+                // 1. Parse quiz.json
+                var (quizJsonOk, quizJsonErr, quizJsonBytes) = await ReadEntryBytesBoundedAsync(
+                    quizEntryTuple.Entry, MaxImportJsonEntryBytes, totalExtracted, MaxImportTotalBytes);
+                if (!quizJsonOk || quizJsonBytes is null)
+                    return (false, quizJsonErr ?? "Nepodařilo se přečíst quiz.json.", null);
+                totalExtracted += quizJsonBytes.Length;
+
+                QuizPackage? quiz;
+                try
+                {
+                    quiz = JsonSerializer.Deserialize<QuizPackage>(quizJsonBytes, ReadJsonOptions);
+                }
+                catch
+                {
+                    return (false, "Soubor quiz.json uvnitř balíčku není platný JSON.", null);
+                }
+
+                if (quiz is null)
+                    return (false, "Soubor quiz.json uvnitř balíčku je prázdný nebo neplatný.", null);
+
+                Directory.CreateDirectory(stagingDir);
+                var stagingMediaDir = Path.Combine(stagingDir, "media");
+                Directory.CreateDirectory(stagingMediaDir);
+
+                var mediaRemap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var importedMediaCount = 0;
+                var importedTranslationsCount = 0;
+
+                // 2. Extract & validate custom media files and translations
+                foreach (var (entry, relPath) in normalizedEntries)
+                {
+                    if (string.Equals(relPath, "quiz.json", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (relPath.StartsWith("media/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var innerPath = relPath["media/".Length..];
+                        var rawFileName = Path.GetFileName(innerPath);
+                        var ext = Path.GetExtension(rawFileName);
+                        if (string.IsNullOrWhiteSpace(rawFileName) || string.IsNullOrWhiteSpace(ext) || !AllowedMediaExtensions.Contains(ext))
+                        {
+                            return (false, $"Balíček obsahuje nepovolený soubor v media/: {innerPath}", null);
+                        }
+
+                        var safeFileName = IsSafeSegment(rawFileName) && !innerPath.Contains('/')
+                            ? rawFileName
+                            : BuildSafeMediaFileName(rawFileName, ext, stagingMediaDir);
+
+                        var destPath = Path.Combine(stagingMediaDir, safeFileName);
+                        if (File.Exists(destPath))
+                        {
+                            safeFileName = BuildSafeMediaFileName(rawFileName, ext, stagingMediaDir);
+                            destPath = Path.Combine(stagingMediaDir, safeFileName);
+                        }
+
+                        var (copyOk, copyErr, writtenBytes) = await ExtractEntryToFileBoundedAsync(
+                            entry, destPath, MaxImportMediaFileBytes, totalExtracted, MaxImportTotalBytes);
+                        if (!copyOk)
+                            return (false, copyErr ?? $"Nepodařilo se rozbalit mediální soubor {rawFileName}.", null);
+
+                        totalExtracted += writtenBytes;
+
+                        if (writtenBytes <= 0)
+                            return (false, $"Mediální soubor {rawFileName} v balíčku je prázdný.", null);
+
+                        await using (var verifyStream = new FileStream(destPath, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, useAsync: true))
+                        {
+                            var contentErr = await ValidateMediaContentAsync(verifyStream, writtenBytes, ext);
+                            if (contentErr is not null)
+                                return (false, $"Soubor media/{innerPath}: {contentErr}", null);
+                        }
+
+                        var newRelPath = $"media/{safeFileName}";
+                        if (!string.Equals(relPath, newRelPath, StringComparison.Ordinal))
+                        {
+                            mediaRemap[relPath] = newRelPath;
+                            mediaRemap[innerPath] = newRelPath;
+                        }
+
+                        importedMediaCount++;
+                        continue;
+                    }
+
+                    if (relPath.StartsWith("translations/", StringComparison.OrdinalIgnoreCase) &&
+                        relPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var innerPath = relPath["translations/".Length..];
+                        if (innerPath.Contains('/'))
+                            continue;
+
+                        var lang = Path.GetFileNameWithoutExtension(innerPath).Trim().ToLowerInvariant();
+                        if (!IsSafeSegment(lang))
+                            continue;
+
+                        var (trOk, trErr, trBytes) = await ReadEntryBytesBoundedAsync(
+                            entry, MaxImportJsonEntryBytes, totalExtracted, MaxImportTotalBytes);
+                        if (!trOk || trBytes is null)
+                            return (false, trErr ?? $"Nepodařilo se přečíst překlad {innerPath}.", null);
+                        totalExtracted += trBytes.Length;
+
+                        QuizTranslation? tr;
+                        try
+                        {
+                            tr = JsonSerializer.Deserialize<QuizTranslation>(trBytes, ReadJsonOptions);
+                        }
+                        catch
+                        {
+                            return (false, $"Soubor překladu translations/{innerPath} není platný JSON.", null);
+                        }
+
+                        if (tr is null)
+                            continue;
+
+                        tr.Language = lang;
+                        var stagingTransDir = Path.Combine(stagingDir, "translations");
+                        Directory.CreateDirectory(stagingTransDir);
+                        await File.WriteAllTextAsync(
+                            Path.Combine(stagingTransDir, $"{lang}.json"),
+                            JsonSerializer.Serialize(tr, WriteJsonOptions));
+                        importedTranslationsCount++;
+                    }
+                }
+
+                // Rewrite any remapped media references inside quiz.json
+                if (mediaRemap.Count > 0)
+                {
+                    static string NormalizeRef(string value)
+                    {
+                        var v = value.Replace('\\', '/');
+                        while (v.StartsWith("./", StringComparison.Ordinal))
+                            v = v[2..];
+                        return v.TrimStart('/');
+                    }
+
+                    foreach (var round in quiz.Rounds)
+                    {
+                        foreach (var q in round.Questions)
+                        {
+                            if (q.Media is null) continue;
+                            var normSrc = NormalizeRef(q.Media.Src);
+                            if (mediaRemap.TryGetValue(normSrc, out var mappedSrc))
+                                q.Media.Src = mappedSrc;
+
+                            if (!string.IsNullOrWhiteSpace(q.Media.CaptionsSrc))
+                            {
+                                var normCap = NormalizeRef(q.Media.CaptionsSrc);
+                                if (mediaRemap.TryGetValue(normCap, out var mappedCap))
+                                    q.Media.CaptionsSrc = mappedCap;
+                            }
+                        }
+                    }
+                }
+
+                var (finalSlug, renamedFromId) = ResolveImportSlug(quiz, originalFileName);
+                quiz.Id = finalSlug;
+
+                var (valid, validationError, normalizedSlug) = ValidateAndNormalizeQuiz(quiz);
+                if (!valid)
+                    return (false, validationError ?? "Importovaný kvíz neprošel validací.", null);
+
+                await File.WriteAllTextAsync(
+                    Path.Combine(stagingDir, "quiz.json"),
+                    JsonSerializer.Serialize(quiz, WriteJsonOptions));
+
+                var targetDir = Path.Combine(_quizzesRoot, normalizedSlug);
+                if (Directory.Exists(targetDir))
+                {
+                    // Guard against concurrent collision between check and move
+                    var (retrySlug, _) = ResolveImportSlug(quiz, originalFileName);
+                    quiz.Id = retrySlug;
+                    await File.WriteAllTextAsync(
+                        Path.Combine(stagingDir, "quiz.json"),
+                        JsonSerializer.Serialize(quiz, WriteJsonOptions));
+                    normalizedSlug = retrySlug;
+                    targetDir = Path.Combine(_quizzesRoot, normalizedSlug);
+                }
+
+                Directory.Move(stagingDir, targetDir);
+
+                var detail = LoadDesignerDetail(normalizedSlug);
+                if (detail is null)
+                    return (false, "Importovaný kvíz se nepodařilo načíst.", null);
+
+                return (true, null, new QuizImportResultDto(detail, importedMediaCount, importedTranslationsCount, renamedFromId));
+            }
+        }
+        finally
+        {
+            TryDeleteDirectory(stagingDir);
+        }
+    }
+
+    private (string FinalSlug, string? RenamedFromId) ResolveImportSlug(QuizPackage quiz, string originalFileName)
+    {
+        var baseSlug = NormalizeSlug(quiz.Id);
+        if (string.IsNullOrWhiteSpace(baseSlug) || baseSlug == "schema")
+            baseSlug = NormalizeSlug(quiz.Title);
+        if (string.IsNullOrWhiteSpace(baseSlug) || baseSlug == "schema")
+            baseSlug = NormalizeSlug(Path.GetFileNameWithoutExtension(originalFileName));
+        if (string.IsNullOrWhiteSpace(baseSlug) || baseSlug == "schema")
+            baseSlug = $"import-{DateTimeOffset.UtcNow:yyyyMMddHHmm}";
+
+        if (!Directory.Exists(Path.Combine(_quizzesRoot, baseSlug)))
+            return (baseSlug, null);
+
+        var prefix = baseSlug.Length > 36 ? baseSlug[..36].Trim('-') : baseSlug;
+        var candidate = $"{prefix}-import";
+        if (!Directory.Exists(Path.Combine(_quizzesRoot, candidate)))
+            return (candidate, baseSlug);
+
+        for (var i = 2; i <= 999; i++)
+        {
+            var numbered = $"{prefix}-import-{i}";
+            if (!Directory.Exists(Path.Combine(_quizzesRoot, numbered)))
+                return (numbered, baseSlug);
+        }
+
+        return ($"{prefix}-{Guid.NewGuid().ToString("N")[..6]}", baseSlug);
+    }
+
+    private static string BuildSafeMediaFileName(string rawFileName, string ext, string mediaDir)
+    {
+        var rawBase = Path.GetFileNameWithoutExtension(rawFileName);
+        var safeBase = NormalizeSlug(rawBase);
+        if (string.IsNullOrWhiteSpace(safeBase))
+            safeBase = "media-" + Guid.NewGuid().ToString("N")[..6];
+
+        var lowerExt = ext.ToLowerInvariant();
+        var candidate = safeBase + lowerExt;
+        if (!File.Exists(Path.Combine(mediaDir, candidate)))
+            return candidate;
+
+        return $"{safeBase}-{Guid.NewGuid().ToString("N")[..4]}{lowerExt}";
+    }
+
+    private static bool IsArchiveMetadataJunk(string normalizedPath)
+    {
+        if (normalizedPath.StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        var fileName = Path.GetFileName(normalizedPath);
+        return string.Equals(fileName, ".DS_Store", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fileName, "Thumbs.db", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fileName, "desktop.ini", StringComparison.OrdinalIgnoreCase)
+            || fileName.StartsWith("._", StringComparison.Ordinal);
+    }
+
+    private static async Task<(bool Success, string? Error, byte[]? Bytes)> ReadEntryBytesBoundedAsync(
+        ZipArchiveEntry entry,
+        long maxEntryBytes,
+        long totalAlreadyExtracted,
+        long maxTotalBytes)
+    {
+        await using var stream = entry.Open();
+        using var ms = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+        long entryBytes = 0;
+        int read;
+        while ((read = await stream.ReadAsync(buffer)) > 0)
+        {
+            entryBytes += read;
+            if (entryBytes > maxEntryBytes)
+                return (false, $"Soubor {entry.Name} překračuje povolenou velikost.", null);
+            if (totalAlreadyExtracted + entryBytes > maxTotalBytes)
+                return (false, "Rozbalená velikost balíčku překračuje povolený limit.", null);
+            ms.Write(buffer, 0, read);
+        }
+        return (true, null, ms.ToArray());
+    }
+
+    private static async Task<(bool Success, string? Error, long WrittenBytes)> ExtractEntryToFileBoundedAsync(
+        ZipArchiveEntry entry,
+        string destinationPath,
+        long maxEntryBytes,
+        long totalAlreadyExtracted,
+        long maxTotalBytes)
+    {
+        await using var source = entry.Open();
+        await using var dest = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 64 * 1024, useAsync: true);
+        var buffer = new byte[64 * 1024];
+        long entryBytes = 0;
+        int read;
+        while ((read = await source.ReadAsync(buffer)) > 0)
+        {
+            entryBytes += read;
+            if (entryBytes > maxEntryBytes)
+                return (false, $"Mediální soubor {entry.Name} překračuje maximální velikost 50 MB.", entryBytes);
+            if (totalAlreadyExtracted + entryBytes > maxTotalBytes)
+                return (false, "Rozbalená velikost balíčku překračuje maximální povolený limit.", entryBytes);
+            await dest.WriteAsync(buffer.AsMemory(0, read));
+        }
+        return (true, null, entryBytes);
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch
+        {
+            // Best-effort cleanup
+        }
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+                Directory.Delete(path, recursive: true);
+        }
+        catch
+        {
+            // Best-effort cleanup
+        }
     }
 
     public (bool Success, string? Error) SaveTranslation(string quizId, string lang, QuizTranslation translation)
@@ -384,9 +986,12 @@ public sealed partial class QuizRepository
             return (false, null, $"Nepodporovaný formát souboru ({ext}). Povoleny jsou obrázky, audio (mp3/wav/ogg/m4a), video (mp4/webm) a titulky (.vtt).");
 
         // Validate uploaded file signature / SVG script safety before persisting to disk
-        var contentCheckError = await ValidateUploadedMediaContentAsync(file, ext);
-        if (contentCheckError is not null)
-            return (false, null, contentCheckError);
+        await using (var checkStream = file.OpenReadStream())
+        {
+            var contentCheckError = await ValidateMediaContentAsync(checkStream, file.Length, ext);
+            if (contentCheckError is not null)
+                return (false, null, contentCheckError);
+        }
 
         var rawBase = Path.GetFileNameWithoutExtension(file.FileName);
         var safeBase = NormalizeSlug(rawBase);
@@ -561,15 +1166,15 @@ public sealed partial class QuizRepository
     [GeneratedRegex(@"<\s*(script|foreignObject|iframe|object|embed)\b|\bon[a-z]+\s*=|javascript\s*:|vbscript\s*:", RegexOptions.IgnoreCase)]
     private static partial Regex DangerousSvgContentRegex();
 
-    private static async Task<string?> ValidateUploadedMediaContentAsync(IFormFile file, string ext)
+    private static async Task<string?> ValidateMediaContentAsync(Stream stream, long length, string ext)
     {
         var lowerExt = ext.ToLowerInvariant();
         if (lowerExt == ".svg")
         {
-            if (file.Length > 2 * 1024 * 1024)
+            if (length > 2 * 1024 * 1024)
                 return "SVG soubor může mít maximálně 2 MB.";
 
-            using var reader = new StreamReader(file.OpenReadStream());
+            using var reader = new StreamReader(stream, leaveOpen: true);
             var content = await reader.ReadToEndAsync();
             if (!content.Contains("<svg", StringComparison.OrdinalIgnoreCase))
                 return "Nahraný soubor není platný SVG obrázek.";
@@ -582,7 +1187,6 @@ public sealed partial class QuizRepository
         if (lowerExt is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp")
         {
             var header = new byte[12];
-            await using var stream = file.OpenReadStream();
             var read = await stream.ReadAsync(header);
             var valid = lowerExt switch
             {

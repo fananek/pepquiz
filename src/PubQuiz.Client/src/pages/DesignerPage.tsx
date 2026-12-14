@@ -231,6 +231,8 @@ export function DesignerPage() {
   const [selection, setSelection] = useState<SelectionTarget>({ kind: 'settings' });
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [statusBanner, setStatusBanner] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
   // Modals
@@ -451,34 +453,94 @@ export function DesignerPage() {
     }
   };
 
-  const handleExportJson = () => {
-    if (!quiz) return;
-    const blob = new Blob([JSON.stringify(quiz, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${quiz.id || 'quiz'}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleExportPackage = async () => {
+    if (!token || !quiz || exporting) return;
+    setExporting(true);
+    setStatusBanner(null);
+    try {
+      let targetQuizId = quiz.id;
+      let currentMediaCount = mediaFiles.length;
+      let currentTranslationsCount = Object.keys(translations).length;
+
+      // Save pending changes first so the exported .zip always matches the editor state
+      if (isNewUnsaved || dirty) {
+        if (validationErrors.length > 0) {
+          setStatusBanner({
+            kind: 'error',
+            text: `Před exportem balíčku opravte ${validationErrors.length} chyb validace a uložte kvíz.`
+          });
+          return;
+        }
+        const saved = isNewUnsaved
+          ? await api.designer.createQuiz(token, quiz)
+          : await api.designer.saveQuiz(token, quiz.id, quiz);
+        setQuiz(saved.quiz);
+        setMediaFiles(saved.mediaFiles);
+        setTranslations(saved.translations);
+        setIsNewUnsaved(false);
+        setDirty(false);
+        targetQuizId = saved.quiz.id;
+        currentMediaCount = saved.mediaFiles.length;
+        currentTranslationsCount = Object.keys(saved.translations).length;
+        await refreshQuizList();
+      }
+
+      const { blob, fileName } = await api.designer.exportQuizPackage(token, targetQuizId);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+
+      setStatusBanner({
+        kind: 'success',
+        text: `Balíček „${fileName}“ byl exportován (médií: ${currentMediaCount}, překladů: ${currentTranslationsCount}).`
+      });
+    } catch (err) {
+      setStatusBanner({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Export balíčku se nezdařil.'
+      });
+    } finally {
+      setExporting(false);
+    }
   };
 
-  const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportPackage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || !token) return;
+    setImporting(true);
+    setStatusBanner(null);
     try {
-      const parsed = JSON.parse(await file.text()) as DesignerQuizPackage;
-      if (!parsed.title || !Array.isArray(parsed.rounds)) {
-        throw new Error('Soubor nemá platnou strukturu quiz.json.');
-      }
-      parsed.id = parsed.id || `import-${Date.now().toString().slice(-4)}`;
-      setQuiz(parsed);
-      setIsNewUnsaved(true);
-      setDirty(true);
+      const res = await api.designer.importQuizPackage(token, file);
+      setQuiz(res.detail.quiz);
+      setMediaFiles(res.detail.mediaFiles);
+      setTranslations(res.detail.translations);
+      setIsNewUnsaved(false);
+      setDirty(false);
       setSelection({ kind: 'settings' });
-      setStatusBanner({ kind: 'success', text: `Importováno „${parsed.title}“ – klikněte na Uložit.` });
+      await refreshQuizList();
+
+      const parts: string[] = [];
+      if (res.importedMediaCount > 0) parts.push(`médií: ${res.importedMediaCount}`);
+      if (res.importedTranslationsCount > 0) parts.push(`překladů: ${res.importedTranslationsCount}`);
+      const extras = parts.length > 0 ? ` (${parts.join(', ')})` : '';
+      const renameNote = res.renamedFromId
+        ? ` ID změněno na „${res.detail.quiz.id}“, aby se nepřepsal existující kvíz.`
+        : '';
+
+      setStatusBanner({
+        kind: 'success',
+        text: `Balíček „${res.detail.quiz.title}“ byl importován${extras}.${renameNote}`
+      });
     } catch (err) {
-      setStatusBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Neplatný JSON.' });
+      setStatusBanner({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Import balíčku se nezdařil.'
+      });
     } finally {
+      setImporting(false);
       e.target.value = '';
     }
   };
@@ -753,26 +815,29 @@ export function DesignerPage() {
             <input
               ref={importInputRef}
               type="file"
-              accept=".json,application/json"
+              accept=".zip,.json,application/zip,application/x-zip-compressed,application/json"
               className="hidden"
-              onChange={handleImportJson}
+              onChange={handleImportPackage}
             />
             <button
               type="button"
+              disabled={importing}
               onClick={() => importInputRef.current?.click()}
+              title="Importovat balíček kvízu (.zip včetně médií a překladů, nebo .json)"
               className="btn-secondary !py-1.5 !px-2.5 !min-h-[38px] text-xs"
             >
               <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Import</span>
+              <span>{importing ? 'Importuji…' : 'Import'}</span>
             </button>
             <button
               type="button"
-              disabled={!quiz}
-              onClick={handleExportJson}
+              disabled={!quiz || exporting || saving}
+              onClick={() => void handleExportPackage()}
+              title="Exportovat celý balíček kvízu (.zip včetně nahraných médií a překladů)"
               className="btn-secondary !py-1.5 !px-2.5 !min-h-[38px] text-xs"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Export</span>
+              <span>{exporting ? 'Exportuji…' : 'Export'}</span>
             </button>
 
             <button
