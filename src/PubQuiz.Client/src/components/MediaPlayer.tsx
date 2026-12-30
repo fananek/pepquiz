@@ -9,6 +9,7 @@ interface MediaPlayerProps {
   token: string;
   autoPlay: boolean;
   isPaused: boolean;
+  playSequence?: number;
   showControls?: boolean;
   large?: boolean;
 }
@@ -18,6 +19,7 @@ export function MediaPlayer({
   token,
   autoPlay,
   isPaused,
+  playSequence = 0,
   showControls = false,
   large = false
 }: MediaPlayerProps) {
@@ -25,6 +27,8 @@ export function MediaPlayer({
   const audioRef = useRef<HTMLAudioElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const clipEndedRef = useRef(false);
+  const lastPlaySeqRef = useRef(playSequence);
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
@@ -41,7 +45,7 @@ export function MediaPlayer({
     const el = media.type === 'audio' ? audioRef.current : media.type === 'video' ? videoRef.current : null;
     if (!el) return;
 
-    let clipEnded = false;
+    clipEndedRef.current = false;
 
     const seekToStart = () => {
       if (startSec > 0 && Math.abs(el.currentTime - startSec) > 0.4) {
@@ -54,7 +58,7 @@ export function MediaPlayer({
     };
 
     const tryPlay = () => {
-      if (!autoPlay || isPaused || clipEnded) return;
+      if (!autoPlay || isPaused || clipEndedRef.current) return;
       const p = el.play();
       if (p && typeof p.catch === 'function') {
         p.then(() => {
@@ -79,9 +83,15 @@ export function MediaPlayer({
 
       if (endSec !== null && el.currentTime >= endSec) {
         el.pause();
-        clipEnded = true;
+        clipEndedRef.current = true;
         setIsPlaying(false);
       }
+    };
+
+    const onEnded = () => {
+      clipEndedRef.current = true;
+      setIsPlaying(false);
+      setProgress(100);
     };
 
     const onPlay = () => setIsPlaying(true);
@@ -89,6 +99,7 @@ export function MediaPlayer({
 
     el.addEventListener('loadedmetadata', onLoadedMetadata);
     el.addEventListener('timeupdate', onTimeUpdate);
+    el.addEventListener('ended', onEnded);
     el.addEventListener('play', onPlay);
     el.addEventListener('pause', onPause);
 
@@ -104,10 +115,40 @@ export function MediaPlayer({
     return () => {
       el.removeEventListener('loadedmetadata', onLoadedMetadata);
       el.removeEventListener('timeupdate', onTimeUpdate);
+      el.removeEventListener('ended', onEnded);
       el.removeEventListener('play', onPlay);
       el.removeEventListener('pause', onPause);
     };
   }, [mediaSrc, media.type, startSec, endSec, autoPlay]);
+
+  // Explicit host Play / Replay trigger: restarts clip from startSeconds without affecting normal Ready->Active transition
+  useEffect(() => {
+    if (playSequence === lastPlaySeqRef.current) return;
+    lastPlaySeqRef.current = playSequence;
+    if (playSequence <= 0) return;
+
+    const el = media.type === 'audio' ? audioRef.current : media.type === 'video' ? videoRef.current : null;
+    if (!el) return;
+
+    clipEndedRef.current = false;
+    setProgress(0);
+    try {
+      el.currentTime = startSec;
+    } catch {
+      // Ignore before metadata
+    }
+    if (!isPaused) {
+      el.play()
+        .then(() => {
+          setAutoplayBlocked(false);
+          setIsPlaying(true);
+        })
+        .catch(() => {
+          setAutoplayBlocked(true);
+          setIsPlaying(false);
+        });
+    }
+  }, [playSequence, media.type, startSec, isPaused]);
 
   // React to pause/resume changes
   useEffect(() => {
@@ -115,7 +156,7 @@ export function MediaPlayer({
     if (el) {
       if (isPaused) {
         el.pause();
-      } else if (autoPlay) {
+      } else if (autoPlay && !clipEndedRef.current) {
         el.play().catch(() => setAutoplayBlocked(true));
       }
     }
@@ -133,7 +174,8 @@ export function MediaPlayer({
     const el = media.type === 'audio' ? audioRef.current : videoRef.current;
     if (!el) return;
     if (el.paused) {
-      if (endSec !== null && el.currentTime >= endSec - 0.1) {
+      if (clipEndedRef.current || (endSec !== null && el.currentTime >= endSec - 0.1)) {
+        clipEndedRef.current = false;
         el.currentTime = startSec;
       }
       el.play().then(() => setAutoplayBlocked(false)).catch(() => {});
@@ -161,7 +203,7 @@ export function MediaPlayer({
 
   if (media.type === 'audio') {
     return (
-      <div className="elevated-card p-4 sm:p-5 w-full max-w-2xl mx-auto">
+      <div className={`elevated-card p-4 sm:p-5 w-full mx-auto ${large ? 'max-w-4xl' : 'max-w-2xl'}`}>
         <audio ref={audioRef} src={mediaSrc} preload="metadata" controls={showControls} className={showControls ? 'w-full mb-3' : 'hidden'} />
         <div className="flex items-center gap-4">
           <div className="w-12 h-12 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
@@ -207,7 +249,7 @@ export function MediaPlayer({
 
   if (media.type === 'video') {
     return (
-      <div className="w-full max-w-3xl mx-auto">
+      <div className={`w-full mx-auto ${large ? 'max-w-5xl' : 'max-w-3xl'}`}>
         <video
           ref={videoRef}
           src={mediaSrc}
@@ -250,9 +292,10 @@ export function MediaPlayer({
     const embedUrl = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(cleanId)}?${params.toString()}`;
 
     return (
-      <div className="w-full max-w-3xl mx-auto">
+      <div className={`w-full mx-auto ${large ? 'max-w-5xl' : 'max-w-3xl'}`}>
         <div className="relative w-full aspect-video rounded-2xl overflow-hidden border border-[var(--border-subtle)] bg-black">
           <iframe
+            key={`${cleanId}-${playSequence}`}
             ref={iframeRef}
             src={embedUrl}
             title={media.altText || 'YouTube video ukázka ke kvízové otázce'}

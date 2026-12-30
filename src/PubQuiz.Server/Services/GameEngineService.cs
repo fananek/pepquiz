@@ -38,6 +38,7 @@ public sealed class GameEngineService : IDisposable
     private QuizPackage? _loadedQuiz;
     private Dictionary<string, int> _previousRanks = new();
     private readonly Dictionary<string, HashSet<string>> _teamConnections = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HashSet<string>> _spectatorConnections = new(StringComparer.Ordinal);
     private CancellationTokenSource? _questionTimerCts;
     private string _cachedBaseUrl;
 
@@ -311,6 +312,72 @@ public sealed class GameEngineService : IDisposable
         }
     }
 
+    public async Task<(bool Success, TeamState? Team, string? Error)> JoinAsSpectatorAsync(SpectatorJoinRequest req)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            if (!VerifyJoinCode(req.JoinCode))
+                return (false, null, "Neplatný kód hry.");
+
+            if (string.IsNullOrWhiteSpace(req.TeamId) || !_session.Teams.TryGetValue(req.TeamId.Trim(), out var team))
+                return (false, null, "Vybraný tým nebyl v aktuální hře nalezen.");
+
+            return (true, team, null);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    public async Task<bool> RegisterSpectatorConnectionAsync(string teamId, string connectionId)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            if (!_session.Teams.ContainsKey(teamId))
+                return false;
+
+            if (!_spectatorConnections.TryGetValue(teamId, out var set))
+            {
+                set = new HashSet<string>(StringComparer.Ordinal);
+                _spectatorConnections[teamId] = set;
+            }
+
+            if (set.Add(connectionId))
+            {
+                await BroadcastStateUnlockedAsync();
+            }
+
+            return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    public async Task UnregisterSpectatorConnectionAsync(string teamId, string connectionId)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            if (_spectatorConnections.TryGetValue(teamId, out var set) && set.Remove(connectionId))
+            {
+                if (set.Count == 0)
+                    _spectatorConnections.Remove(teamId);
+
+                if (_session.Teams.ContainsKey(teamId))
+                    await BroadcastStateUnlockedAsync();
+            }
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
     public async Task<OperationResult> UpdateTeamProfileAsync(string teamId, UpdateProfileRequest req)
     {
         await _lock.WaitAsync();
@@ -439,6 +506,7 @@ public sealed class GameEngineService : IDisposable
                 return new OperationResult(false, "Tým nebyl nalezen.");
 
             _teamConnections.Remove(teamId);
+            _spectatorConnections.Remove(teamId);
             _persistence.SaveSessionAtomic(_session);
             await BroadcastStateUnlockedAsync();
             await NotifyRemovedTeamsUnlockedAsync([teamId]);
@@ -528,6 +596,8 @@ public sealed class GameEngineService : IDisposable
             _session.QuestionEndsAtUtc = null;
             _session.IsPaused = false;
             _session.PausedRemainingSeconds = null;
+            _session.IsQuestionMediaTriggered = false;
+            _session.QuestionMediaPlaySeq = 0;
             _session.ShuffledOrderingOptions = null;
             _session.QuestionOverrides.Clear();
             _session.AnswersByQuestion.Clear();
@@ -600,6 +670,7 @@ public sealed class GameEngineService : IDisposable
                 _loadedQuiz = _quizRepository.LoadQuiz(quizId, quizLang);
             _previousRanks.Clear();
             _teamConnections.Clear();
+            _spectatorConnections.Clear();
 
             _persistence.SaveSessionAtomic(_session);
             await BroadcastStateUnlockedAsync();
@@ -693,6 +764,8 @@ public sealed class GameEngineService : IDisposable
             _session.CurrentRoundIndex = rIdx;
             _session.CurrentQuestionIndex = qIdx;
             _session.IsPaused = false;
+            _session.IsQuestionMediaTriggered = false;
+            _session.QuestionMediaPlaySeq = 0;
             _session.CurrentQuestionSequenceCounter = 0;
 
             _session.QuestionOverrides.TryGetValue(question.Id, out var overrides);
@@ -714,7 +787,10 @@ public sealed class GameEngineService : IDisposable
             if (!_session.AnswersByQuestion.ContainsKey(question.Id))
                 _session.AnswersByQuestion[question.Id] = new Dictionary<string, TeamAnswerRecord>();
 
-            var shouldAutoStart = autoStartOverride ?? _session.AutoStartTimer;
+            // Playable audio/video/YouTube questions always open in QuestionReady first so the host
+            // can play the clip before starting the answer countdown.
+            var hasPreCountdownMedia = HasPreCountdownMedia(question);
+            var shouldAutoStart = !hasPreCountdownMedia && (autoStartOverride ?? _session.AutoStartTimer);
             if (shouldAutoStart)
             {
                 var now = DateTimeOffset.UtcNow;
@@ -743,6 +819,33 @@ public sealed class GameEngineService : IDisposable
     }
 
     /// <summary>
+    /// Plays (or replays) the audio/video/YouTube clip on /screen before or during the countdown.
+    /// </summary>
+    public async Task<OperationResult> PlayQuestionMediaAsync()
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            if (_session.State is not (GameState.QuestionReady or GameState.QuestionActive))
+                return new OperationResult(false, "Ukázku lze přehrát pouze u připravené nebo aktivní otázky.");
+
+            var question = GetCurrentQuestionUnlocked();
+            if (question is null || !HasPreCountdownMedia(question))
+                return new OperationResult(false, "Tato otázka nemá audio ani video ukázku k přehrání před odpočtem.");
+
+            _session.IsQuestionMediaTriggered = true;
+            _session.QuestionMediaPlaySeq++;
+            _persistence.SaveSessionAtomic(_session);
+            await BroadcastStateUnlockedAsync();
+            return new OperationResult(true);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>
     /// Host triggers the countdown & unlocks answering from QuestionReady -> QuestionActive.
     /// </summary>
     public async Task<OperationResult> StartCountdownAsync()
@@ -759,6 +862,12 @@ public sealed class GameEngineService : IDisposable
 
             var duration = Math.Max(5.0, _session.PausedRemainingSeconds ?? _session.ActiveTimeLimitSeconds);
             var now = DateTimeOffset.UtcNow;
+
+            if (HasPreCountdownMedia(question) && !_session.IsQuestionMediaTriggered)
+            {
+                _session.IsQuestionMediaTriggered = true;
+                _session.QuestionMediaPlaySeq = Math.Max(1, _session.QuestionMediaPlaySeq);
+            }
 
             _session.State = GameState.QuestionActive;
             _session.IsPaused = false;
@@ -927,24 +1036,42 @@ public sealed class GameEngineService : IDisposable
             if (_loadedQuiz is null)
                 return new OperationResult(false, "Není načten žádný kvíz.");
 
+            if (_loadedQuiz.Settings.JokerMode != JokerMode.PreSelect || _loadedQuiz.Settings.JokerCount <= 0)
+                return new OperationResult(false, "Výběr žolíků předem není v tomto kvízu povolen.");
+
             if (!_session.Teams.TryGetValue(teamId, out var team))
                 return new OperationResult(false, "Tým nebyl nalezen.");
 
-            var finalRound = _loadedQuiz.Rounds.FirstOrDefault(r => r.IsFinal);
-            if (finalRound is null)
-                return new OperationResult(false, "Tento kvíz nemá finálové kolo.");
-
             var currentRound = GetCurrentRoundUnlocked();
-            if (currentRound is not null && currentRound.IsFinal && _session.State != GameState.RoundIntro)
-                return new OperationResult(false, "Výběr žolíků předem je možný pouze před zahájením finálového kola.");
+            if (currentRound is null || !currentRound.IsFinal || _session.State != GameState.RoundIntro)
+                return new OperationResult(false, "Výběr žolíků předem je možný pouze v úvodu kola označeného jako finálové.");
 
-            var validIds = finalRound.Questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
-            var distinctSelected = questionIds.Where(id => validIds.Contains(id)).Distinct(StringComparer.Ordinal).ToList();
+            var currentRoundQuestionIds = currentRound.Questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
+            if (questionIds.Any(id => !currentRoundQuestionIds.Contains(id)))
+                return new OperationResult(false, "Vybraná otázka nepatří do aktuálního finálového kola.");
 
-            if (distinctSelected.Count > _loadedQuiz.Settings.JokerCount)
-                return new OperationResult(false, $"Lze vybrat maximálně {_loadedQuiz.Settings.JokerCount} otázky pro žolíka.");
+            var distinctForCurrentRound = questionIds
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
 
-            team.PreSelectedJokerQuestionIds = distinctSelected;
+            var usedJokers = CountUsedOrCommittedJokersUnlocked(team);
+            var allFinalQuestionIds = GetFinalRoundQuestionIdsUnlocked();
+            var preservedOtherFinalIds = team.PreSelectedJokerQuestionIds
+                .Where(id => allFinalQuestionIds.Contains(id) &&
+                             !currentRoundQuestionIds.Contains(id) &&
+                             !HasTeamAnsweredQuestionUnlocked(team.Id, id))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+
+            var maxAllowedForCurrentRound = Math.Max(0, _loadedQuiz.Settings.JokerCount - usedJokers - preservedOtherFinalIds.Count);
+            if (distinctForCurrentRound.Count > maxAllowedForCurrentRound)
+                return new OperationResult(false, $"Lze vybrat maximálně {maxAllowedForCurrentRound} otázek pro žolíka.");
+
+            team.PreSelectedJokerQuestionIds = preservedOtherFinalIds
+                .Concat(distinctForCurrentRound)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+
             _persistence.SaveSessionAtomic(_session);
             await BroadcastStateUnlockedAsync();
             return new OperationResult(true);
@@ -1003,15 +1130,19 @@ public sealed class GameEngineService : IDisposable
             }
 
             var jokerActive = false;
-            if (round.IsFinal)
+            if (round.IsFinal && _loadedQuiz.Settings.JokerCount > 0)
             {
-                if (_loadedQuiz.Settings.JokerMode == JokerMode.PreSelect)
+                var usedOrCommitted = CountUsedOrCommittedJokersUnlocked(team);
+                if (usedOrCommitted < _loadedQuiz.Settings.JokerCount)
                 {
-                    jokerActive = team.PreSelectedJokerQuestionIds.Contains(question.Id);
-                }
-                else if (req.UseJoker && team.JokersUsed < _loadedQuiz.Settings.JokerCount)
-                {
-                    jokerActive = true;
+                    if (_loadedQuiz.Settings.JokerMode == JokerMode.PreSelect)
+                    {
+                        jokerActive = team.PreSelectedJokerQuestionIds.Contains(question.Id);
+                    }
+                    else if (req.UseJoker)
+                    {
+                        jokerActive = true;
+                    }
                 }
             }
 
@@ -1137,6 +1268,13 @@ public sealed class GameEngineService : IDisposable
 
             if (!questionAnswers.TryGetValue(req.TeamId, out var record))
             {
+                var preSelectJoker = round.IsFinal &&
+                    _loadedQuiz is not null &&
+                    _loadedQuiz.Settings.JokerCount > 0 &&
+                    _loadedQuiz.Settings.JokerMode == JokerMode.PreSelect &&
+                    team.PreSelectedJokerQuestionIds.Contains(question.Id) &&
+                    CountUsedOrCommittedJokersUnlocked(team) < _loadedQuiz.Settings.JokerCount;
+
                 record = new TeamAnswerRecord
                 {
                     TeamId = req.TeamId,
@@ -1146,12 +1284,18 @@ public sealed class GameEngineService : IDisposable
                     ReceivedAtUtc = DateTimeOffset.UtcNow,
                     AnswerSequence = ++_session.CurrentQuestionSequenceCounter,
                     EffectiveElapsedMs = (int)(_session.ActiveTimeLimitSeconds * 1000),
-                    JokerUsed = round.IsFinal && _loadedQuiz?.Settings.JokerMode == JokerMode.PreSelect && team.PreSelectedJokerQuestionIds.Contains(question.Id),
+                    JokerUsed = preSelectJoker,
                     AutoEvaluation = AnswerEvaluation.Wrong,
                     FinalEvaluation = AnswerEvaluation.Wrong,
                     PointsApplied = false
                 };
                 questionAnswers[req.TeamId] = record;
+            }
+
+            // Strictly enforce that Jokers only ever apply in rounds marked as Final
+            if (!round.IsFinal || _loadedQuiz is null || _loadedQuiz.Settings.JokerCount <= 0)
+            {
+                record.JokerUsed = false;
             }
 
             var oldTotal = record.TotalPointsAwarded;
@@ -1250,11 +1394,13 @@ public sealed class GameEngineService : IDisposable
                 _session.AnswersByQuestion[question.Id] = questionAnswers;
             }
 
-            if (round.IsFinal && _loadedQuiz.Settings.JokerMode == JokerMode.PreSelect)
+            if (round.IsFinal && _loadedQuiz.Settings.JokerCount > 0 && _loadedQuiz.Settings.JokerMode == JokerMode.PreSelect)
             {
                 foreach (var team in _session.Teams.Values)
                 {
-                    if (team.PreSelectedJokerQuestionIds.Contains(question.Id) && !questionAnswers.ContainsKey(team.Id))
+                    if (team.PreSelectedJokerQuestionIds.Contains(question.Id) &&
+                        !questionAnswers.ContainsKey(team.Id) &&
+                        CountUsedOrCommittedJokersUnlocked(team) < _loadedQuiz.Settings.JokerCount)
                     {
                         var penalty = AnswerEvaluator.CalculateScore(
                             AnswerEvaluation.Wrong,
@@ -1291,6 +1437,24 @@ public sealed class GameEngineService : IDisposable
                 if (record.PointsApplied) continue;
                 if (!_session.Teams.TryGetValue(record.TeamId, out var team)) continue;
 
+                // Ensure Jokers never affect scoring in non-final rounds
+                if ((!round.IsFinal || _loadedQuiz.Settings.JokerCount <= 0) && record.JokerUsed)
+                {
+                    record.JokerUsed = false;
+                    var cleanBreakdown = AnswerEvaluator.CalculateScore(
+                        record.FinalEvaluation,
+                        _session.ActiveBasePoints,
+                        _session.ActiveSpeedBonusMax,
+                        _session.ActiveGracePeriodSeconds,
+                        _session.ActiveTimeLimitSeconds,
+                        record.EffectiveElapsedMs / 1000.0,
+                        jokerUsed: false);
+                    record.BasePointsAwarded = cleanBreakdown.BasePoints;
+                    record.SpeedBonusAwarded = cleanBreakdown.SpeedBonus;
+                    record.JokerDelta = cleanBreakdown.JokerDelta;
+                    record.TotalPointsAwarded = cleanBreakdown.TotalPoints;
+                }
+
                 team.Score += record.TotalPointsAwarded;
                 team.PointsByRound[round.RoundNumber] = team.PointsByRound.GetValueOrDefault(round.RoundNumber) + record.TotalPointsAwarded;
                 UpdateEvalCounters(team, record.FinalEvaluation, +1);
@@ -1301,7 +1465,7 @@ public sealed class GameEngineService : IDisposable
                     team.ResponseCount++;
                 }
 
-                if (record.JokerUsed)
+                if (round.IsFinal && record.JokerUsed)
                     team.JokersUsed++;
 
                 record.PointsApplied = true;
@@ -1486,6 +1650,7 @@ public sealed class GameEngineService : IDisposable
         int qIdx;
         int roundCount;
         int questionCountInCurrentRound;
+        bool needsPreCountdownMediaPlay;
         try
         {
             if (_loadedQuiz is null || _loadedQuiz.Rounds.Count == 0)
@@ -1497,6 +1662,8 @@ public sealed class GameEngineService : IDisposable
             qIdx = _session.CurrentQuestionIndex;
             roundCount = _loadedQuiz.Rounds.Count;
             questionCountInCurrentRound = rIdx >= 0 && rIdx < roundCount ? _loadedQuiz.Rounds[rIdx].Questions.Count : 0;
+            var activeQ = GetCurrentQuestionUnlocked();
+            needsPreCountdownMediaPlay = HasPreCountdownMedia(activeQ) && !_session.IsQuestionMediaTriggered;
         }
         finally
         {
@@ -1512,7 +1679,7 @@ public sealed class GameEngineService : IDisposable
                 GameState.Lobby => await StartQuizIntroAsync(),
                 GameState.QuizIntro => await StartRoundIntroAsync(0),
                 GameState.RoundIntro => await StartQuestionAsync(Math.Max(0, rIdx), 0),
-                GameState.QuestionReady => await RestoreAndContinueAsync(StartCountdownAsync),
+                GameState.QuestionReady => await RestoreAndContinueAsync(needsPreCountdownMediaPlay ? PlayQuestionMediaAsync : StartCountdownAsync),
                 GameState.QuestionActive => await RestoreAndContinueAsync(LockQuestionAsync),
                 GameState.QuestionLocked => await RestoreAndContinueAsync(RevealAnswerAsync),
                 GameState.QuestionReveal =>
@@ -1533,7 +1700,7 @@ public sealed class GameEngineService : IDisposable
             GameState.Lobby => await StartQuizIntroAsync(),
             GameState.QuizIntro => await StartRoundIntroAsync(0),
             GameState.RoundIntro => await StartQuestionAsync(Math.Max(0, rIdx), 0),
-            GameState.QuestionReady => await StartCountdownAsync(),
+            GameState.QuestionReady => needsPreCountdownMediaPlay ? await PlayQuestionMediaAsync() : await StartCountdownAsync(),
             GameState.QuestionActive => await LockQuestionAsync(),
             GameState.QuestionLocked => await RevealAnswerAsync(),
             GameState.QuestionReveal =>
@@ -1866,15 +2033,53 @@ public sealed class GameEngineService : IDisposable
         _session.QuestionEndsAtUtc = null;
     }
 
+    private static bool HasPreCountdownMedia(QuizQuestion? question) =>
+        question?.Media is not null &&
+        string.Equals(question.Media.PlaybackMode, "duringQuestion", StringComparison.OrdinalIgnoreCase) &&
+        (string.Equals(question.Media.Type, "audio", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(question.Media.Type, "video", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(question.Media.Type, "youtube", StringComparison.OrdinalIgnoreCase));
+
+    private HashSet<string> GetFinalRoundQuestionIdsUnlocked()
+    {
+        if (_loadedQuiz is null) return [];
+        return _loadedQuiz.Rounds
+            .Where(r => r.IsFinal)
+            .SelectMany(r => r.Questions)
+            .Select(q => q.Id)
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
+    private int CountUsedOrCommittedJokersUnlocked(TeamState team)
+    {
+        var finalQIds = GetFinalRoundQuestionIdsUnlocked();
+        var pendingCommitted = 0;
+        foreach (var (qId, answers) in _session.AnswersByQuestion)
+        {
+            if (!finalQIds.Contains(qId))
+                continue;
+            if (answers.TryGetValue(team.Id, out var rec) && !rec.PointsApplied && rec.JokerUsed)
+                pendingCommitted++;
+        }
+        return team.JokersUsed + pendingCommitted;
+    }
+
+    private bool HasTeamAnsweredQuestionUnlocked(string teamId, string questionId) =>
+        _session.AnswersByQuestion.TryGetValue(questionId, out var map) && map.ContainsKey(teamId);
+
     private void RecomputeQuestionScoresUnlocked(QuizQuestion question)
     {
         if (_loadedQuiz is null || !_session.AnswersByQuestion.TryGetValue(question.Id, out var answers))
             return;
 
+        var isFinalRound = GetCurrentRoundUnlocked()?.IsFinal == true && _loadedQuiz.Settings.JokerCount > 0;
         _session.QuestionOverrides.TryGetValue(question.Id, out var overrides);
         foreach (var record in answers.Values)
         {
             if (record.PointsApplied) continue;
+
+            if (!isFinalRound)
+                record.JokerUsed = false;
 
             if (!record.IsOverriddenByHost)
             {
@@ -1971,6 +2176,12 @@ public sealed class GameEngineService : IDisposable
         {
             var playerDto = BuildSnapshotUnlocked(QuizRoles.Player, team.Id);
             tasks.Add(_hubContext.Clients.Group(QuizHub.TeamGroup(team.Id)).SendAsync("GameStateUpdated", playerDto));
+
+            if (_spectatorConnections.TryGetValue(team.Id, out var specs) && specs.Count > 0)
+            {
+                var spectatorDto = BuildSnapshotUnlocked(QuizRoles.Spectator, team.Id);
+                tasks.Add(_hubContext.Clients.Group(QuizHub.SpectatorTeamGroup(team.Id)).SendAsync("GameStateUpdated", spectatorDto));
+            }
         }
 
         try
@@ -1985,9 +2196,12 @@ public sealed class GameEngineService : IDisposable
 
     private async Task NotifyRemovedTeamsUnlockedAsync(IEnumerable<string> teamIds)
     {
-        var tasks = teamIds
-            .Select(id => _hubContext.Clients.Group(QuizHub.TeamGroup(id)).SendAsync("SessionTeamMissing"))
-            .ToList();
+        var tasks = new List<Task>();
+        foreach (var id in teamIds)
+        {
+            tasks.Add(_hubContext.Clients.Group(QuizHub.TeamGroup(id)).SendAsync("SessionTeamMissing"));
+            tasks.Add(_hubContext.Clients.Group(QuizHub.SpectatorTeamGroup(id)).SendAsync("SessionTeamMissing"));
+        }
         if (tasks.Count == 0)
             return;
 
@@ -2047,14 +2261,18 @@ public sealed class GameEngineService : IDisposable
                 _ => null
             };
 
+            var hasPreCountdownMedia = HasPreCountdownMedia(question);
             PublicMediaDto? mediaDto = null;
             if (question.Media is not null)
             {
-                // During QuestionReady, show static images immediately; hold audio/video/youtube until QuestionActive!
+                // During QuestionReady, show static images immediately; show playable audio/video/youtube
+                // as soon as the host triggers PlayQuestionMediaAsync (or once QuestionActive / QuestionReveal begins).
                 var showMedia = isHost
                     || _session.State == GameState.QuestionReveal
                     || (question.Media.PlaybackMode == "duringQuestion" &&
-                        (_session.State != GameState.QuestionReady || string.Equals(question.Media.Type, "image", StringComparison.OrdinalIgnoreCase)));
+                        (_session.State != GameState.QuestionReady
+                         || string.Equals(question.Media.Type, "image", StringComparison.OrdinalIgnoreCase)
+                         || _session.IsQuestionMediaTriggered));
 
                 if (showMedia)
                 {
@@ -2118,6 +2336,9 @@ public sealed class GameEngineService : IDisposable
                 _session.IsPaused,
                 _session.PausedRemainingSeconds,
                 mediaDto,
+                hasPreCountdownMedia,
+                hasPreCountdownMedia && _session.IsQuestionMediaTriggered,
+                _session.QuestionMediaPlaySeq,
                 revealSecrets ? effectiveCorrectAnswer : null,
                 revealSecrets ? correctOrder : null,
                 isHost ? acceptedAnswers : null,
@@ -2150,7 +2371,7 @@ public sealed class GameEngineService : IDisposable
                 rank,
                 lastDelta,
                 t.IsConnected,
-                Math.Max(0, jokerCount - t.JokersUsed),
+                Math.Max(0, jokerCount - CountUsedOrCommittedJokersUnlocked(t)),
                 t.CorrectCount
             ));
         }
@@ -2159,6 +2380,7 @@ public sealed class GameEngineService : IDisposable
         {
             var hasAns = currentAnswers.TryGetValue(t.Id, out var r) && r.SubmissionId != "missed-joker";
             currentAnswers.TryGetValue(t.Id, out var anyRec);
+            var effectiveJokerUsed = round is { IsFinal: true } && jokerCount > 0 && (anyRec?.JokerUsed ?? false);
             return new TeamQuestionOutcomeDto(
                 t.Id,
                 t.Name,
@@ -2167,7 +2389,7 @@ public sealed class GameEngineService : IDisposable
                 hasAns,
                 hasAns ? anyRec!.AnswerSequence : null,
                 hasAns ? Math.Round(anyRec!.EffectiveElapsedMs / 1000.0, 2) : null,
-                anyRec?.JokerUsed ?? false,
+                effectiveJokerUsed,
                 revealSecrets ? anyRec?.FinalEvaluation : null,
                 revealSecrets ? (anyRec?.TotalPointsAwarded ?? 0) : 0,
                 revealSecrets && hasAns ? anyRec!.AnswerText : null,
@@ -2203,7 +2425,7 @@ public sealed class GameEngineService : IDisposable
                         hasAnswered ? rec!.EstimatedLatencyMs : t.LastLatencyMs,
                         hasAnswered ? rec!.AnswerText : null,
                         hasAnswered ? rec!.OrderedItems : null,
-                        rec?.JokerUsed ?? false,
+                        round is { IsFinal: true } && jokerCount > 0 && (rec?.JokerUsed ?? false),
                         rec?.AutoEvaluation ?? AnswerEvaluation.Pending,
                         rec?.FinalEvaluation ?? AnswerEvaluation.Pending,
                         rec?.IsOverriddenByHost ?? false,
@@ -2219,6 +2441,10 @@ public sealed class GameEngineService : IDisposable
                 .ThenBy(a => a.TeamName, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
 
+            var activeFinalQuestionIds = round is { IsFinal: true }
+                ? round.Questions.Select(rq => rq.Id).ToHashSet(StringComparer.Ordinal)
+                : GetFinalRoundQuestionIdsUnlocked();
+
             hostTeams = sortedTeams.Select(t => new HostTeamInfoDto(
                 t.Id,
                 t.Name,
@@ -2228,11 +2454,12 @@ public sealed class GameEngineService : IDisposable
                 t.IsConnected,
                 t.RecoveryCode,
                 $"{_cachedBaseUrl}/play?rejoin={Uri.EscapeDataString(t.RecoveryCode)}",
-                t.PreSelectedJokerQuestionIds.Count,
+                t.PreSelectedJokerQuestionIds.Count(id => activeFinalQuestionIds.Contains(id)),
                 t.ManualAdjustments
                     .OrderByDescending(m => m.CreatedAtUtc)
                     .Select(m => new ManualScoreAdjustmentDto(m.Id, m.Delta, m.Reason, m.CreatedAtUtc))
-                    .ToList()
+                    .ToList(),
+                _spectatorConnections.TryGetValue(t.Id, out var specs) ? specs.Count : 0
             )).ToList();
 
             var approvedCounts = _session.BonusTaskClaims
@@ -2278,15 +2505,22 @@ public sealed class GameEngineService : IDisposable
                 .ToList();
         }
 
+        var isTeamClient = role is QuizRoles.Player or QuizRoles.Spectator;
+        var isSpectator = role == QuizRoles.Spectator;
         PlayerSelfDto? selfDto = null;
-        if (role == QuizRoles.Player && !string.IsNullOrWhiteSpace(teamId) && _session.Teams.TryGetValue(teamId, out var selfTeam))
+        if (isTeamClient && !string.IsNullOrWhiteSpace(teamId) && _session.Teams.TryGetValue(teamId, out var selfTeam))
         {
             var myEntry = leaderboard.FirstOrDefault(l => l.TeamId == teamId);
             currentAnswers.TryGetValue(teamId, out var myRec);
             var hasSubmitted = myRec is not null && myRec.SubmissionId != "missed-joker";
-            var preJoker = question is not null && round is { IsFinal: true } &&
+            var finalQuestionIds = GetFinalRoundQuestionIdsUnlocked();
+            var jokersRemaining = Math.Max(0, jokerCount - CountUsedOrCommittedJokersUnlocked(selfTeam));
+            var preJoker = question is not null && round is { IsFinal: true } && jokerCount > 0 &&
                            jokerMode == JokerMode.PreSelect &&
-                           selfTeam.PreSelectedJokerQuestionIds.Contains(question.Id);
+                           selfTeam.PreSelectedJokerQuestionIds.Contains(question.Id) &&
+                           (myRec is not null ? myRec.JokerUsed : jokersRemaining > 0);
+            var currentJokerActive = round is { IsFinal: true } && jokerCount > 0 &&
+                                     (myRec is not null ? myRec.JokerUsed : preJoker);
 
             var selfClaims = _session.BonusTaskClaims
                 .Where(c => c.TeamId == teamId)
@@ -2309,23 +2543,24 @@ public sealed class GameEngineService : IDisposable
                 selfTeam.Name,
                 selfTeam.AvatarId,
                 selfTeam.AvatarColor,
-                selfTeam.RecoveryCode,
+                isSpectator ? string.Empty : selfTeam.RecoveryCode,
                 selfTeam.Score,
                 myEntry?.Rank ?? 0,
-                Math.Max(0, jokerCount - selfTeam.JokersUsed),
-                selfTeam.PreSelectedJokerQuestionIds.ToList(),
+                jokersRemaining,
+                selfTeam.PreSelectedJokerQuestionIds.Where(id => finalQuestionIds.Contains(id)).ToList(),
                 hasSubmitted,
-                myRec?.JokerUsed ?? preJoker,
+                currentJokerActive,
                 hasSubmitted ? myRec!.AnswerText : null,
                 hasSubmitted ? myRec!.OrderedItems : null,
                 revealSecrets ? myRec?.FinalEvaluation : null,
                 revealSecrets ? (myRec?.TotalPointsAwarded ?? 0) : 0,
-                selfClaims
+                selfClaims,
+                isSpectator
             );
         }
 
         HashSet<string>? dismissedForTeam = null;
-        if (role == QuizRoles.Player && !string.IsNullOrWhiteSpace(teamId) &&
+        if (isTeamClient && !string.IsNullOrWhiteSpace(teamId) &&
             _session.Teams.TryGetValue(teamId, out var msgTeam) &&
             msgTeam.DismissedMessageIds.Count > 0)
         {
@@ -2334,7 +2569,7 @@ public sealed class GameEngineService : IDisposable
 
         var visibleMessages = isHost
             ? _session.RecentPlayerMessages.TakeLast(15).ToList()
-            : role == QuizRoles.Player && !string.IsNullOrWhiteSpace(teamId)
+            : isTeamClient && !string.IsNullOrWhiteSpace(teamId)
                 ? _session.RecentPlayerMessages
                     .Where(m => (m.TargetTeamId is null || m.TargetTeamId == teamId) &&
                                 (dismissedForTeam is null || !dismissedForTeam.Contains(m.Id)))

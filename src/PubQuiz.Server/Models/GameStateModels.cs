@@ -155,6 +155,8 @@ public sealed class ActiveSessionData
     public DateTimeOffset? QuestionEndsAtUtc { get; set; }
     public bool IsPaused { get; set; }
     public double? PausedRemainingSeconds { get; set; }
+    public bool IsQuestionMediaTriggered { get; set; }
+    public int QuestionMediaPlaySeq { get; set; }
     public double ActiveTimeLimitSeconds { get; set; }
     public int ActiveBasePoints { get; set; }
     public int ActiveSpeedBonusMax { get; set; }
@@ -227,6 +229,9 @@ public sealed record ActiveQuestionPublicDto(
     bool IsPaused,
     double? PausedRemainingSeconds,
     PublicMediaDto? Media,
+    bool HasPreCountdownMedia,
+    bool IsMediaPlaying,
+    int MediaPlaySequence,
     // Populated ONLY when State == QuestionReveal (or for Host always)
     string? CorrectAnswer,
     List<string>? CorrectOrder,
@@ -301,7 +306,8 @@ public sealed record HostTeamInfoDto(
     string RecoveryCode,
     string ReconnectUrl,
     int PreSelectedJokersCount,
-    List<ManualScoreAdjustmentDto> ManualAdjustments
+    List<ManualScoreAdjustmentDto> ManualAdjustments,
+    int SpectatorCount = 0
 );
 
 public sealed record PublicTeamSummaryDto(
@@ -409,7 +415,8 @@ public sealed record PlayerSelfDto(
     List<string>? SubmittedOrderedItems,
     AnswerEvaluation? LastEvaluation,
     int LastPointsAwarded,
-    List<PlayerBonusTaskClaimDto> TaskClaims
+    List<PlayerBonusTaskClaimDto> TaskClaims,
+    bool IsSpectator = false
 );
 
 // --- Request DTOs ---

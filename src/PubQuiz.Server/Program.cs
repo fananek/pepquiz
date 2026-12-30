@@ -482,6 +482,16 @@ app.MapPost("/api/auth/rejoin", async (RejoinTeamRequest req, GameEngineService 
     return Results.Ok(new AuthTokenResponse(jwt, QuizRoles.Player, team.Id, team.Name, expires));
 }).RequireRateLimiting("auth-join");
 
+app.MapPost("/api/auth/spectate", async (SpectatorJoinRequest req, GameEngineService engine, JwtTokenService tokens) =>
+{
+    var (success, team, error) = await engine.JoinAsSpectatorAsync(req);
+    if (!success || team is null)
+        return Results.BadRequest(new { error = error ?? "Nepodařilo se připojit ke sledování týmu." });
+
+    var (jwt, expires) = tokens.IssueToken(QuizRoles.Spectator, team.Id, team.Name);
+    return Results.Ok(new AuthTokenResponse(jwt, QuizRoles.Spectator, team.Id, team.Name, expires));
+}).RequireRateLimiting("auth-join");
+
 app.MapGet("/api/auth/teams-for-rejoin", async (string joinCode, GameEngineService engine) =>
 {
     var teams = await engine.GetTeamsForRejoinAsync(joinCode);
@@ -493,7 +503,7 @@ app.MapGet("/api/auth/me", async (ClaimsPrincipal user, GameEngineService engine
     var role = user.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
     var teamId = user.FindFirstValue("teamId");
     var teamName = user.FindFirstValue("teamName");
-    var teamExists = role != QuizRoles.Player || await engine.TeamExistsAsync(teamId);
+    var teamExists = role is not (QuizRoles.Player or QuizRoles.Spectator) || await engine.TeamExistsAsync(teamId);
     return Results.Ok(new AuthInfoResponse(role, teamId, teamName, true, teamExists));
 }).RequireAuthorization();
 
@@ -552,6 +562,12 @@ hostApi.MapPost("/game/round/{roundIndex:int}", async (int roundIndex, GameEngin
 hostApi.MapPost("/game/question", async (int? roundIndex, int? questionIndex, bool? autoStart, GameEngineService engine) =>
 {
     var res = await engine.StartQuestionAsync(roundIndex, questionIndex, autoStart);
+    return res.Success ? Results.Ok(res) : Results.BadRequest(new { error = res.Error });
+});
+
+hostApi.MapPost("/game/play-media", async (GameEngineService engine) =>
+{
+    var res = await engine.PlayQuestionMediaAsync();
     return res.Success ? Results.Ok(res) : Results.BadRequest(new { error = res.Error });
 });
 

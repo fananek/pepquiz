@@ -5,6 +5,7 @@ public static class QuizRoles
     public const string Host = "Host";
     public const string Screen = "Screen";
     public const string Player = "Player";
+    public const string Spectator = "Spectator";
 }
 
 public sealed class HttpsOptions
@@ -50,6 +51,11 @@ public sealed record PlayerJoinRequest(
     string? AvatarId,
     string? AvatarColor,
     string? ExistingTeamToken
+);
+
+public sealed record SpectatorJoinRequest(
+    string JoinCode,
+    string TeamId
 );
 
 public sealed record AuthTokenResponse(

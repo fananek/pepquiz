@@ -9,6 +9,7 @@ import {
   Copy,
   Edit3,
   ExternalLink,
+  Eye,
   FolderOpen,
   Gift,
   HelpCircle,
@@ -28,6 +29,7 @@ import {
   Trash2,
   Trophy,
   Undo2,
+  Volume2,
   Wifi,
   WifiOff,
   X,
@@ -47,6 +49,7 @@ import { TeamAvatar } from '../components/TeamAvatar';
 import { QrCodeDisplay } from '../components/QrCodeDisplay';
 
 const HOST_TOKEN_KEY = 'pubquiz-host-token';
+const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
 export function HostPage() {
   const { t, lang } = useI18n();
@@ -78,6 +81,7 @@ export function HostPage() {
   const [playerMsgOpen, setPlayerMsgOpen] = useState(false);
   const [scoreModalTeam, setScoreModalTeam] = useState<{ id: string; name: string } | null>(null);
   const [reconnectTeam, setReconnectTeam] = useState<HostTeamInfo | null>(null);
+  const [spectatorQrTeamId, setSpectatorQrTeamId] = useState<string | null>(null);
   const [directAwardOpen, setDirectAwardOpen] = useState(false);
   const [directAwardTeamId, setDirectAwardTeamId] = useState('');
   const [directAwardTaskId, setDirectAwardTaskId] = useState('');
@@ -420,7 +424,9 @@ export function HostPage() {
       case 'RoundIntro':
         return t.host.startQuestion;
       case 'QuestionReady':
-        return t.host.startCountdown;
+        return gs.currentQuestion?.hasPreCountdownMedia && !gs.currentQuestion.isMediaPlaying
+          ? t.host.playMedia
+          : t.host.startCountdown;
       case 'QuestionActive':
         return t.host.lockQuestion;
       case 'QuestionLocked':
@@ -1033,7 +1039,7 @@ export function HostPage() {
                 </div>
               </div>
 
-              {gameState.currentRound.isFinal && (
+              {gameState.currentRound.isFinal && gameState.jokerCount > 0 && (
                 <div className="p-4 rounded-xl bg-[var(--accent-soft)] border-2 border-[var(--accent)] space-y-3">
                   <div className="font-extrabold text-sm flex items-center gap-2">
                     <Sparkles className="w-5 h-5 text-[var(--accent)] shrink-0" aria-hidden="true" />
@@ -1097,7 +1103,13 @@ export function HostPage() {
                 </div>
                 <span className="text-sm font-extrabold">
                   {gameState.state === 'QuestionReady'
-                    ? `${t.host.manualStartBadge} (${Math.round(q.timeLimitSeconds)} s)`
+                    ? `${
+                        q.hasPreCountdownMedia
+                          ? q.isMediaPlaying
+                            ? t.host.mediaPlayedBadge
+                            : t.host.mediaWaitingBadge
+                          : t.host.manualStartBadge
+                      } (${Math.round(q.timeLimitSeconds)} s)`
                     : `Odpovědělo: ${gameState.answeredTeamsCount}/${gameState.totalTeamsCount}`}
                 </span>
               </div>
@@ -1105,16 +1117,64 @@ export function HostPage() {
               {gameState.state === 'QuestionReady' && (
                 <div className="p-4 rounded-xl bg-[var(--info-soft)] border-2 border-[var(--info)] flex flex-wrap items-center justify-between gap-3">
                   <span className="font-extrabold text-sm text-[var(--info)]">
-                    Otázka je zobrazena na projektoru. Až ji přečtete, spusťte odpočet!
+                    {q.hasPreCountdownMedia && !q.isMediaPlaying
+                      ? 'Otázka má audio/video ukázku. Nejprve ji přehrajte na projektoru a teprve poté spusťte odpočet!'
+                      : q.hasPreCountdownMedia && q.isMediaPlaying
+                        ? 'Ukázka se přehrává na projektoru. Až skončí, spusťte odpočet pro odpovědi!'
+                        : 'Otázka je zobrazena na projektoru. Až ji přečtete, spusťte odpočet!'}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => runAction(() => api.startCountdown(token))}
-                    className="btn-primary !py-2 !px-4"
-                  >
-                    <Play className="w-4 h-4" aria-hidden="true" />
-                    {t.host.startCountdown}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {q.hasPreCountdownMedia && !q.isMediaPlaying && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => runAction(() => api.playQuestionMedia(token))}
+                          className="btn-primary !py-2 !px-4"
+                        >
+                          <Volume2 className="w-4 h-4" aria-hidden="true" />
+                          {t.host.playMedia}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => runAction(() => api.startCountdown(token))}
+                          className="btn-secondary !py-2 !px-3 text-sm"
+                        >
+                          <Play className="w-4 h-4" aria-hidden="true" />
+                          {t.host.startCountdownNow}
+                        </button>
+                      </>
+                    )}
+                    {q.hasPreCountdownMedia && q.isMediaPlaying && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => runAction(() => api.playQuestionMedia(token))}
+                          className="btn-secondary !py-2 !px-3 text-sm"
+                        >
+                          <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                          {t.host.replayMedia}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => runAction(() => api.startCountdown(token))}
+                          className="btn-primary !py-2 !px-4"
+                        >
+                          <Play className="w-4 h-4" aria-hidden="true" />
+                          {t.host.startCountdown}
+                        </button>
+                      </>
+                    )}
+                    {!q.hasPreCountdownMedia && (
+                      <button
+                        type="button"
+                        onClick={() => runAction(() => api.startCountdown(token))}
+                        className="btn-primary !py-2 !px-4"
+                      >
+                        <Play className="w-4 h-4" aria-hidden="true" />
+                        {t.host.startCountdown}
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1131,9 +1191,68 @@ export function HostPage() {
                 />
               )}
 
-              <h2 className="text-xl sm:text-2xl font-black m-0 pt-2 pb-4 leading-snug">
+              <h2 className="text-xl sm:text-2xl font-black m-0 pt-2 pb-2 leading-snug">
                 {q.text}
               </h2>
+
+              {/* Answer Options (so moderator sees the exact options shown on /screen and /play) */}
+              {q.type === 'MultipleChoice' && q.options && q.options.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-extrabold uppercase text-[var(--text-muted)]">
+                    {t.host.answerOptionsTitle}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {q.options.map((opt, idx) => {
+                      const isCorrect = q.correctAnswer === opt;
+                      return (
+                        <div
+                          key={idx}
+                          className={`p-3 rounded-xl border-2 flex items-center gap-3 font-bold text-sm sm:text-base ${
+                            isCorrect
+                              ? 'bg-[var(--success-soft)]/70 border-[var(--success)] text-[var(--text-primary)]'
+                              : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+                          }`}
+                        >
+                          <span
+                            className={`w-8 h-8 rounded-lg font-black flex items-center justify-center shrink-0 text-sm ${
+                              isCorrect
+                                ? 'bg-[var(--success)] text-white'
+                                : 'bg-[var(--accent)] text-[var(--accent-text)]'
+                            }`}
+                          >
+                            {OPTION_LETTERS[idx] ?? idx + 1}
+                          </span>
+                          <span className="flex-1 leading-snug">{opt}</span>
+                          {isCorrect && (
+                            <CheckCircle2 className="w-4 h-4 text-[var(--success)] shrink-0" aria-label={t.host.evalCorrect} />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {q.type === 'Ordering' && q.options && q.options.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-extrabold uppercase text-[var(--text-muted)]">
+                    {t.host.orderingOptionsTitle}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {q.options.map((item, idx) => (
+                      <span
+                        key={idx}
+                        className="elevated-card px-3 py-1.5 text-sm font-bold inline-flex items-center gap-2"
+                      >
+                        <span className="w-5 h-5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-default)] text-xs font-black flex items-center justify-center">
+                          {idx + 1}
+                        </span>
+                        <span>{item}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Secret Host Answer + Note Card */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-[var(--border-subtle)]/70">
@@ -1161,8 +1280,20 @@ export function HostPage() {
 
               {q.media && (
                 <div>
-                  <div className="text-xs font-bold text-[var(--text-muted)] mb-2">
-                    Náhled média ({q.media.playbackMode === 'onReveal' ? 'přehraje se při odhalení' : 'běží během otázky'})
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <div className="text-xs font-bold text-[var(--text-muted)]">
+                      Náhled média ({q.media.playbackMode === 'onReveal' ? 'přehraje se při odhalení' : 'běží během otázky'})
+                    </div>
+                    {q.hasPreCountdownMedia && (gameState.state === 'QuestionReady' || gameState.state === 'QuestionActive') && (
+                      <button
+                        type="button"
+                        onClick={() => runAction(() => api.playQuestionMedia(token))}
+                        className="btn-secondary !py-1 !px-2.5 !min-h-[32px] text-xs"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{q.isMediaPlaying ? t.host.replayMedia : t.host.playMedia} (/screen)</span>
+                      </button>
+                    )}
                   </div>
                   <MediaPlayer media={q.media} token={token} autoPlay={false} isPaused={false} showControls />
                 </div>
@@ -1524,11 +1655,24 @@ export function HostPage() {
                             <WifiOff className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" aria-label="Offline" />
                           )}
                         </div>
-                        <div className="text-xs font-extrabold text-[var(--accent)] tabular-nums flex items-center gap-2">
+                        <div className="text-xs font-extrabold text-[var(--accent)] tabular-nums flex items-center gap-2 flex-wrap">
                           <span>{team.score.toLocaleString('cs-CZ')} b.</span>
-                          <span className="text-[var(--text-muted)] font-semibold">
-                            <Sparkles className="w-3 h-3 inline" aria-hidden="true" /> {team.jokersRemaining}
-                          </span>
+                          {gameState.jokerCount > 0 && gameState.rounds.some((r) => r.isFinal) && (
+                            <span className="text-[var(--text-muted)] font-semibold">
+                              <Sparkles className="w-3 h-3 inline" aria-hidden="true" /> {team.jokersRemaining}
+                            </span>
+                          )}
+                          {(() => {
+                            const specCount = gameState.hostTeams?.find((ht) => ht.teamId === team.teamId)?.spectatorCount ?? 0;
+                            return specCount > 0 ? (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-[var(--info)] font-bold"
+                                title={`${t.play.spectatorBadge}: ${specCount}`}
+                              >
+                                <Eye className="w-3 h-3" aria-hidden="true" /> {specCount}
+                              </span>
+                            ) : null;
+                          })()}
                         </div>
                       </div>
                     </div>
@@ -1540,16 +1684,35 @@ export function HostPage() {
                         return (
                           <>
                             {info && (
-                              <button
-                                type="button"
-                                onClick={() => setReconnectTeam(info)}
-                                aria-label={`${t.host.teamReconnectTitle}: ${team.name}`}
-                                title={`${t.host.teamRecoveryCodeLabel}: ${info.recoveryCode}`}
-                                className="btn-secondary !px-2 !py-1.5 !min-h-[36px] text-xs font-mono"
-                              >
-                                <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>{info.recoveryCode}</span>
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSpectatorQrTeamId((cur) => (cur === info.teamId ? null : info.teamId))
+                                  }
+                                  aria-pressed={spectatorQrTeamId === info.teamId}
+                                  aria-label={`${t.host.teamSpectatorQrTitle}: ${team.name}`}
+                                  title={`${t.host.teamSpectatorQrBtn}: ${team.name}`}
+                                  className={`btn-secondary !px-2 !py-1.5 !min-h-[36px] text-xs ${
+                                    spectatorQrTeamId === info.teamId
+                                      ? '!border-[var(--accent)] !text-[var(--accent)]'
+                                      : ''
+                                  }`}
+                                >
+                                  <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setReconnectTeam(info)}
+                                  aria-label={`${t.host.teamReconnectTitle}: ${team.name}`}
+                                  title={`${t.host.teamRecoveryCodeLabel}: ${info.recoveryCode}`}
+                                  className="btn-secondary !px-2 !py-1.5 !min-h-[36px] text-xs font-mono"
+                                >
+                                  <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>{info.recoveryCode}</span>
+                                </button>
+                              </>
                             )}
                             <button
                               type="button"
@@ -2376,6 +2539,65 @@ export function HostPage() {
           </div>
         )}
       </ModalDialog>
+      {/* MODAL 7B: Team Read-Only Spectator QR Code (toggleable anytime during quiz) */}
+      {(() => {
+        const activeSpectatorQrTeam = spectatorQrTeamId
+          ? gameState.hostTeams?.find((ht) => ht.teamId === spectatorQrTeamId) ?? null
+          : null;
+        return (
+          <ModalDialog
+            open={activeSpectatorQrTeam !== null}
+            onClose={() => setSpectatorQrTeamId(null)}
+            title={`${t.host.teamSpectatorQrTitle}: ${activeSpectatorQrTeam?.name ?? ''}`}
+          >
+            {activeSpectatorQrTeam && (() => {
+              let spectateUrl = '';
+              try {
+                const parsed = new URL(gameState.joinUrl);
+                parsed.searchParams.set('join', gameState.joinCode);
+                parsed.searchParams.set('watch', activeSpectatorQrTeam.teamId);
+                spectateUrl = parsed.toString();
+              } catch {
+                spectateUrl = `${window.location.origin}/play?join=${encodeURIComponent(gameState.joinCode)}&watch=${encodeURIComponent(activeSpectatorQrTeam.teamId)}`;
+              }
+              return (
+                <div className="space-y-4 text-center">
+                  <p className="text-sm text-[var(--text-secondary)] m-0">
+                    {t.play.spectatorShareDesc}
+                  </p>
+                  <div className="flex justify-center">
+                    <QrCodeDisplay
+                      value={spectateUrl}
+                      size={220}
+                      label={`${t.host.teamSpectatorQrTitle}: ${activeSpectatorQrTeam.name}`}
+                    />
+                  </div>
+                  <div className="text-xs font-mono break-all text-[var(--text-secondary)]">
+                    {spectateUrl}
+                  </div>
+                  <div className="flex justify-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard(spectateUrl, 'spectate')}
+                      className="btn-secondary"
+                    >
+                      <Copy className="w-4 h-4" aria-hidden="true" />
+                      {copiedKey === 'spectate' ? t.host.copied : t.host.copyLink}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSpectatorQrTeamId(null)}
+                      className="btn-primary"
+                    >
+                      {t.play.spectatorQrHide}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+          </ModalDialog>
+        );
+      })()}
       {/* MODAL 8: Safe Load Quiz Package & Language Selector */}
       <ModalDialog
         open={loadQuizOpen}

@@ -96,6 +96,9 @@ export interface ActiveQuestionPublic {
   isPaused: boolean;
   pausedRemainingSeconds?: number | null;
   media?: PublicMedia | null;
+  hasPreCountdownMedia: boolean;
+  isMediaPlaying: boolean;
+  mediaPlaySequence: number;
   correctAnswer?: string | null;
   correctOrder?: string[] | null;
   acceptedAnswers?: string[] | null;
@@ -208,6 +211,7 @@ export interface HostTeamInfo {
   reconnectUrl: string;
   preSelectedJokersCount: number;
   manualAdjustments: ManualScoreAdjustment[];
+  spectatorCount?: number;
 }
 
 export interface PublicTeamSummary {
@@ -236,11 +240,12 @@ export interface PlayerSelf {
   lastEvaluation?: AnswerEvaluation | null;
   lastPointsAwarded: number;
   taskClaims: PlayerBonusTaskClaim[];
+  isSpectator?: boolean;
 }
 
 export interface GameStateBroadcast {
   sessionId: string;
-  role: 'Host' | 'Screen' | 'Player' | string;
+  role: 'Host' | 'Screen' | 'Player' | 'Spectator' | string;
   state: GameState;
   serverUtcNow: string;
   quizId?: string | null;

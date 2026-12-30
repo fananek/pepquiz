@@ -999,6 +999,442 @@ public sealed class GameEngineIntegrationTests : IDisposable
         Assert.Empty(stagingLeftovers);
     }
 
+    [Fact]
+    public async Task PreCountdownAudioVideoStep_PlaysMediaBeforeCountdownAndSupportsReplay()
+    {
+        var mediaQuiz = new QuizPackage
+        {
+            Id = "media-quiz",
+            Title = "Mediální kvíz",
+            Settings = new QuizSettings
+            {
+                AutoStartTimer = true,
+                DefaultTimeLimitSeconds = 25,
+                GracePeriodSeconds = 5,
+                BasePoints = 1000,
+                SpeedBonusMax = 200
+            },
+            Rounds =
+            [
+                new QuizRound
+                {
+                    RoundNumber = 1,
+                    Title = "Hudba a video",
+                    Questions =
+                    [
+                        new QuizQuestion
+                        {
+                            Id = "m-audio",
+                            Type = QuestionType.MultipleChoice,
+                            Text = "Poznej skladbu",
+                            Options = ["Skladba A", "Skladba B", "Skladba C"],
+                            CorrectAnswer = "Skladba B",
+                            TimeLimitSeconds = 25,
+                            Media = new MediaAttachment
+                            {
+                                Type = "audio",
+                                Src = "media/clip.mp3",
+                                PlaybackMode = "duringQuestion"
+                            }
+                        },
+                        new QuizQuestion
+                        {
+                            Id = "m-video-reveal",
+                            Type = QuestionType.TextInput,
+                            Text = "Otázka s videem až při odhalení",
+                            CorrectAnswer = "Odpověď",
+                            TimeLimitSeconds = 25,
+                            Media = new MediaAttachment
+                            {
+                                Type = "video",
+                                Src = "media/reveal.mp4",
+                                PlaybackMode = "onReveal"
+                            }
+                        },
+                        new QuizQuestion
+                        {
+                            Id = "m-image",
+                            Type = QuestionType.TextInput,
+                            Text = "Obrázková otázka",
+                            CorrectAnswer = "Obraz",
+                            TimeLimitSeconds = 25,
+                            Media = new MediaAttachment
+                            {
+                                Type = "image",
+                                Src = "media/pic.png",
+                                PlaybackMode = "duringQuestion"
+                            }
+                        }
+                    ]
+                }
+            ]
+        };
+
+        Directory.CreateDirectory(Path.Combine(_tempRoot, "quizzes", "media-quiz"));
+        await File.WriteAllTextAsync(
+            Path.Combine(_tempRoot, "quizzes", "media-quiz", "quiz.json"),
+            JsonSerializer.Serialize(mediaQuiz, new JsonSerializerOptions { WriteIndented = true }));
+
+        var (engine, _) = CreateEngine();
+        using var _d = engine;
+
+        Assert.True((await engine.LoadQuizAsync("media-quiz")).Success);
+        var (_, team, _) = await engine.JoinOrReconnectTeamAsync(engine.JoinCode, "Posluchači", "owl", "#b45309", null);
+        await engine.RegisterTeamConnectionAsync(team!.Id, "conn-1");
+
+        // 1. Audio duringQuestion MUST enter QuestionReady first even when AutoStartTimer=true
+        Assert.True((await engine.StartQuestionAsync(0, 0)).Success);
+        var hostBeforePlay = await engine.BuildSnapshotAsync(QuizRoles.Host);
+        var screenBeforePlay = await engine.BuildSnapshotAsync(QuizRoles.Screen);
+        var playerBeforePlay = await engine.BuildSnapshotAsync(QuizRoles.Player, team.Id);
+
+        Assert.Equal(GameState.QuestionReady, hostBeforePlay.State);
+        Assert.True(hostBeforePlay.CurrentQuestion!.HasPreCountdownMedia);
+        Assert.False(hostBeforePlay.CurrentQuestion.IsMediaPlaying);
+        Assert.Equal(0, hostBeforePlay.CurrentQuestion.MediaPlaySequence);
+        Assert.NotNull(hostBeforePlay.CurrentQuestion.Media);
+        Assert.Equal(["Skladba A", "Skladba B", "Skladba C"], hostBeforePlay.CurrentQuestion.Options);
+
+        // Screen & Player do not receive during-question audio before host triggers playback
+        Assert.Null(screenBeforePlay.CurrentQuestion!.Media);
+        Assert.Null(playerBeforePlay.CurrentQuestion!.Media);
+
+        // Submissions rejected before countdown starts
+        var earlySubmit = await engine.SubmitAnswerAsync(team.Id, new SubmitAnswerRequest("m-audio", "s1", "Skladba B", null, false));
+        Assert.False(earlySubmit.Success);
+
+        // Even if host briefly opens Lobby QR before playing media, AdvanceNext plays media first!
+        Assert.True((await engine.ShowLobbyQrAsync()).Success);
+        Assert.True((await engine.AdvanceNextAsync()).Success);
+
+        var screenPlaying = await engine.BuildSnapshotAsync(QuizRoles.Screen);
+        Assert.Equal(GameState.QuestionReady, screenPlaying.State);
+        Assert.True(screenPlaying.CurrentQuestion!.IsMediaPlaying);
+        Assert.Equal(1, screenPlaying.CurrentQuestion.MediaPlaySequence);
+        Assert.NotNull(screenPlaying.CurrentQuestion.Media);
+
+        // Replay while still in QuestionReady increments MediaPlaySequence without starting countdown
+        Assert.True((await engine.PlayQuestionMediaAsync()).Success);
+        var afterReplayReady = await engine.BuildSnapshotAsync(QuizRoles.Screen);
+        Assert.Equal(GameState.QuestionReady, afterReplayReady.State);
+        Assert.Equal(2, afterReplayReady.CurrentQuestion!.MediaPlaySequence);
+
+        // Next AdvanceNext starts countdown without resetting MediaPlaySequence
+        Assert.True((await engine.AdvanceNextAsync()).Success);
+        var activeSnap = await engine.BuildSnapshotAsync(QuizRoles.Screen);
+        Assert.Equal(GameState.QuestionActive, activeSnap.State);
+        Assert.True(activeSnap.CurrentQuestion!.IsMediaPlaying);
+        Assert.Equal(2, activeSnap.CurrentQuestion.MediaPlaySequence);
+
+        // Explicit replay during active countdown increments MediaPlaySequence again
+        Assert.True((await engine.PlayQuestionMediaAsync()).Success);
+        var replayedActive = await engine.BuildSnapshotAsync(QuizRoles.Screen);
+        Assert.Equal(GameState.QuestionActive, replayedActive.State);
+        Assert.Equal(3, replayedActive.CurrentQuestion!.MediaPlaySequence);
+
+        // 2. onReveal video & duringQuestion image do NOT add an extra pre-countdown step when AutoStartTimer=true
+        Assert.True((await engine.StartQuestionAsync(0, 1)).Success);
+        var onRevealSnap = await engine.BuildSnapshotAsync(QuizRoles.Screen);
+        Assert.Equal(GameState.QuestionActive, onRevealSnap.State);
+        Assert.False(onRevealSnap.CurrentQuestion!.HasPreCountdownMedia);
+
+        Assert.True((await engine.StartQuestionAsync(0, 2)).Success);
+        var imageSnap = await engine.BuildSnapshotAsync(QuizRoles.Screen);
+        Assert.Equal(GameState.QuestionActive, imageSnap.State);
+        Assert.False(imageSnap.CurrentQuestion!.HasPreCountdownMedia);
+    }
+
+    [Fact]
+    public async Task Jokers_AreStrictlyRestrictedToFinalRounds_AcrossOnDemandPreSelectAndMultipleFinals()
+    {
+        // --- Part 1: OnDemand jokers ---
+        var onDemandQuiz = new QuizPackage
+        {
+            Id = "joker-ondemand",
+            Title = "OnDemand Joker Test",
+            Settings = new QuizSettings
+            {
+                AutoStartTimer = true,
+                DefaultTimeLimitSeconds = 30,
+                GracePeriodSeconds = 5,
+                BasePoints = 1000,
+                SpeedBonusMax = 200,
+                JokerMode = JokerMode.OnDemand,
+                JokerCount = 2
+            },
+            Rounds =
+            [
+                new QuizRound
+                {
+                    RoundNumber = 1,
+                    Title = "Běžné kolo",
+                    IsFinal = false,
+                    PointMultiplier = 1.0,
+                    Questions =
+                    [
+                        new QuizQuestion { Id = "r1-q1", Type = QuestionType.MultipleChoice, Text = "Q1", Options = ["A", "B"], CorrectAnswer = "A", TimeLimitSeconds = 30 }
+                    ]
+                },
+                new QuizRound
+                {
+                    RoundNumber = 2,
+                    Title = "Finále",
+                    IsFinal = true,
+                    PointMultiplier = 2.0,
+                    Questions =
+                    [
+                        new QuizQuestion { Id = "f-q1", Type = QuestionType.MultipleChoice, Text = "F1", Options = ["A", "B"], CorrectAnswer = "A", TimeLimitSeconds = 30 },
+                        new QuizQuestion { Id = "f-q2", Type = QuestionType.MultipleChoice, Text = "F2", Options = ["A", "B"], CorrectAnswer = "A", TimeLimitSeconds = 30 },
+                        new QuizQuestion { Id = "f-q3", Type = QuestionType.MultipleChoice, Text = "F3", Options = ["A", "B"], CorrectAnswer = "A", TimeLimitSeconds = 30 }
+                    ]
+                }
+            ]
+        };
+
+        Directory.CreateDirectory(Path.Combine(_tempRoot, "quizzes", "joker-ondemand"));
+        await File.WriteAllTextAsync(
+            Path.Combine(_tempRoot, "quizzes", "joker-ondemand", "quiz.json"),
+            JsonSerializer.Serialize(onDemandQuiz, new JsonSerializerOptions { WriteIndented = true }));
+
+        {
+            var (engine, _) = CreateEngine();
+            using var _d = engine;
+            Assert.True((await engine.LoadQuizAsync("joker-ondemand")).Success);
+            var (_, team, _) = await engine.JoinOrReconnectTeamAsync(engine.JoinCode, "Žolíci", "fox", "#059669", null);
+            await engine.RegisterTeamConnectionAsync(team!.Id, "conn-j");
+
+            // Non-final round: UseJoker=true MUST be ignored!
+            await engine.StartQuestionAsync(0, 0);
+            Assert.True((await engine.SubmitAnswerAsync(team.Id, new SubmitAnswerRequest("r1-q1", "s1", "A", null, UseJoker: true))).Success);
+
+            var hostBeforeOverride = await engine.BuildSnapshotAsync(QuizRoles.Host);
+            var ansNonFinal = hostBeforeOverride.HostAnswers!.Single(a => a.TeamId == team.Id);
+            Assert.False(ansNonFinal.JokerUsed);
+            Assert.Equal(0, ansNonFinal.JokerDelta);
+
+            // Host override in non-final round must STILL keep JokerUsed=false and JokerDelta=0
+            Assert.True((await engine.OverrideAnswerEvaluationAsync(new OverrideEvaluationRequest(team.Id, AnswerEvaluation.Wrong))).Success);
+            var afterWrongOverride = (await engine.BuildSnapshotAsync(QuizRoles.Host)).HostAnswers!.Single(a => a.TeamId == team.Id);
+            Assert.False(afterWrongOverride.JokerUsed);
+            Assert.Equal(0, afterWrongOverride.TotalPointsAwarded);
+
+            Assert.True((await engine.OverrideAnswerEvaluationAsync(new OverrideEvaluationRequest(team.Id, AnswerEvaluation.Correct))).Success);
+            Assert.True((await engine.RevealAnswerAsync()).Success);
+
+            var afterR1 = await engine.BuildSnapshotAsync(QuizRoles.Player, team.Id);
+            Assert.Equal(2, afterR1.Self!.JokersRemaining); // untouched!
+            Assert.InRange(afterR1.Self.Score, 1000, 1200); // normal 1x score, NOT doubled!
+
+            // Final round Q1: Joker #1 Correct -> immediately decrements JokersRemaining & doubles points
+            await engine.StartQuestionAsync(1, 0);
+            Assert.True((await engine.SubmitAnswerAsync(team.Id, new SubmitAnswerRequest("f-q1", "s2", "A", null, UseJoker: true))).Success);
+
+            var playerMidF1 = await engine.BuildSnapshotAsync(QuizRoles.Player, team.Id);
+            Assert.Equal(1, playerMidF1.Self!.JokersRemaining);
+            Assert.True(playerMidF1.Self.CurrentQuestionJokerActive);
+
+            Assert.True((await engine.RevealAnswerAsync()).Success);
+            var hostAfterF1 = await engine.BuildSnapshotAsync(QuizRoles.Host);
+            var ansF1 = hostAfterF1.HostAnswers!.Single(a => a.TeamId == team.Id);
+            Assert.True(ansF1.JokerUsed);
+            Assert.True(ansF1.JokerDelta >= 2000);
+            Assert.True(ansF1.TotalPointsAwarded >= 4000);
+
+            // Final round Q2: Joker #2 Wrong -> -50% of 2000 = -1000 penalty, 0 jokers left
+            await engine.StartQuestionAsync(1, 1);
+            Assert.True((await engine.SubmitAnswerAsync(team.Id, new SubmitAnswerRequest("f-q2", "s3", "B", null, UseJoker: true))).Success);
+            Assert.Equal(0, (await engine.BuildSnapshotAsync(QuizRoles.Player, team.Id)).Self!.JokersRemaining);
+            Assert.True((await engine.RevealAnswerAsync()).Success);
+            var ansF2 = (await engine.BuildSnapshotAsync(QuizRoles.Host)).HostAnswers!.Single(a => a.TeamId == team.Id);
+            Assert.True(ansF2.JokerUsed);
+            Assert.Equal(-1000, ansF2.TotalPointsAwarded);
+
+            // Final round Q3: 0 jokers remaining -> UseJoker=true ignored
+            await engine.StartQuestionAsync(1, 2);
+            Assert.True((await engine.SubmitAnswerAsync(team.Id, new SubmitAnswerRequest("f-q3", "s4", "A", null, UseJoker: true))).Success);
+            Assert.True((await engine.RevealAnswerAsync()).Success);
+            var ansF3 = (await engine.BuildSnapshotAsync(QuizRoles.Host)).HostAnswers!.Single(a => a.TeamId == team.Id);
+            Assert.False(ansF3.JokerUsed);
+            Assert.Equal(0, ansF3.JokerDelta);
+            Assert.InRange(ansF3.TotalPointsAwarded, 2000, 2200);
+        }
+
+        // --- Part 2: PreSelect jokers across non-final + multiple final rounds ---
+        var multiFinalQuiz = new QuizPackage
+        {
+            Id = "joker-multi-final",
+            Title = "Multi Final PreSelect",
+            Settings = new QuizSettings
+            {
+                AutoStartTimer = true,
+                BasePoints = 1000,
+                SpeedBonusMax = 0,
+                JokerMode = JokerMode.PreSelect,
+                JokerCount = 2
+            },
+            Rounds =
+            [
+                new QuizRound
+                {
+                    RoundNumber = 1,
+                    Title = "Obyčejné kolo",
+                    IsFinal = false,
+                    PointMultiplier = 1.0,
+                    Questions = [new QuizQuestion { Id = "nf-q1", Type = QuestionType.MultipleChoice, Text = "NF", Options = ["A", "B"], CorrectAnswer = "A" }]
+                },
+                new QuizRound
+                {
+                    RoundNumber = 2,
+                    Title = "Finále A",
+                    IsFinal = true,
+                    PointMultiplier = 2.0,
+                    Questions =
+                    [
+                        new QuizQuestion { Id = "fa-q1", Type = QuestionType.MultipleChoice, Text = "FA1", Options = ["A", "B"], CorrectAnswer = "A" },
+                        new QuizQuestion { Id = "fa-q2", Type = QuestionType.MultipleChoice, Text = "FA2", Options = ["A", "B"], CorrectAnswer = "A" }
+                    ]
+                },
+                new QuizRound
+                {
+                    RoundNumber = 3,
+                    Title = "Finále B",
+                    IsFinal = true,
+                    PointMultiplier = 2.0,
+                    Questions =
+                    [
+                        new QuizQuestion { Id = "fb-q1", Type = QuestionType.MultipleChoice, Text = "FB1", Options = ["A", "B"], CorrectAnswer = "A" },
+                        new QuizQuestion { Id = "fb-q2", Type = QuestionType.MultipleChoice, Text = "FB2", Options = ["A", "B"], CorrectAnswer = "A" }
+                    ]
+                }
+            ]
+        };
+
+        Directory.CreateDirectory(Path.Combine(_tempRoot, "quizzes", "joker-multi-final"));
+        await File.WriteAllTextAsync(
+            Path.Combine(_tempRoot, "quizzes", "joker-multi-final", "quiz.json"),
+            JsonSerializer.Serialize(multiFinalQuiz, new JsonSerializerOptions { WriteIndented = true }));
+
+        {
+            var (engine, _) = CreateEngine();
+            using var _d = engine;
+            Assert.True((await engine.LoadQuizAsync("joker-multi-final")).Success);
+            var (_, team, _) = await engine.JoinOrReconnectTeamAsync(engine.JoinCode, "Strategové", "owl", "#1d4ed8", null);
+            await engine.RegisterTeamConnectionAsync(team!.Id, "conn-s");
+
+            // Non-final RoundIntro rejects PreSelectJokers
+            await engine.StartRoundIntroAsync(0);
+            Assert.False((await engine.PreSelectJokersAsync(team.Id, ["nf-q1"])).Success);
+
+            // Final Round A Intro: question from Round B rejected; 1 question from Round A accepted
+            await engine.StartRoundIntroAsync(1);
+            Assert.False((await engine.PreSelectJokersAsync(team.Id, ["fb-q1"])).Success);
+            Assert.True((await engine.PreSelectJokersAsync(team.Id, ["fa-q1"])).Success);
+            var snapRoundAIntro = await engine.BuildSnapshotAsync(QuizRoles.Player, team.Id);
+            Assert.Equal(["fa-q1"], snapRoundAIntro.Self!.PreSelectedJokerQuestionIds);
+            Assert.Equal(2, snapRoundAIntro.Self.JokersRemaining); // still unspent until question is played
+
+            // Play & reveal fa-q1 -> joker doubled (2000 * 2 = 4000) and JokersRemaining drops to 1
+            await engine.StartQuestionAsync(1, 0);
+            await engine.SubmitAnswerAsync(team.Id, new SubmitAnswerRequest("fa-q1", "s-fa1", "A", null, false));
+            await engine.RevealAnswerAsync();
+            var snapAfterFa1 = await engine.BuildSnapshotAsync(QuizRoles.Player, team.Id);
+            Assert.Equal(4000, snapAfterFa1.Self!.Score);
+            Assert.Equal(1, snapAfterFa1.Self.JokersRemaining);
+
+            // Final Round B Intro: only 1 joker remains -> selecting 2 questions fails, selecting 1 succeeds!
+            await engine.StartRoundIntroAsync(2);
+            Assert.False((await engine.PreSelectJokersAsync(team.Id, ["fb-q1", "fb-q2"])).Success);
+            Assert.True((await engine.PreSelectJokersAsync(team.Id, ["fb-q1"])).Success);
+
+            await engine.StartQuestionAsync(2, 0);
+            await engine.SubmitAnswerAsync(team.Id, new SubmitAnswerRequest("fb-q1", "s-fb1", "A", null, false));
+            await engine.RevealAnswerAsync();
+            var snapAfterFb1 = await engine.BuildSnapshotAsync(QuizRoles.Player, team.Id);
+            Assert.Equal(8000, snapAfterFb1.Self!.Score);
+            Assert.Equal(0, snapAfterFb1.Self.JokersRemaining);
+        }
+    }
+
+    [Fact]
+    public async Task SpectatorMode_ProvidesReadOnlyViewWithSubmittedAnswers_WithoutAffectingCaptainConnectionOrRecoveryCode()
+    {
+        var (engine, tokens) = CreateEngine();
+        using var _d = engine;
+
+        await engine.LoadQuizAsync("test-quiz");
+        var (joinOk, team, _) = await engine.JoinOrReconnectTeamAsync(engine.JoinCode, "Sovy", "owl", "#b45309", null);
+        Assert.True(joinOk);
+        await engine.RegisterTeamConnectionAsync(team!.Id, "conn-leader");
+
+        // Reject bad join code or unknown team
+        var (badCodeOk, _, _) = await engine.JoinAsSpectatorAsync(new SpectatorJoinRequest("WRONG1", team.Id));
+        Assert.False(badCodeOk);
+        var (badTeamOk, _, _) = await engine.JoinAsSpectatorAsync(new SpectatorJoinRequest(engine.JoinCode, "non-existent"));
+        Assert.False(badTeamOk);
+
+        // Succeeds even while team captain is currently online
+        var (specOk, specTeam, specErr) = await engine.JoinAsSpectatorAsync(new SpectatorJoinRequest(engine.JoinCode, team.Id));
+        Assert.True(specOk, specErr);
+        Assert.Equal(team.Id, specTeam!.Id);
+
+        // Spectator JWT validates with Spectator role & teamId
+        var (specJwt, _) = tokens.IssueToken(QuizRoles.Spectator, team.Id, team.Name);
+        var principal = tokens.ValidateToken(specJwt);
+        Assert.NotNull(principal);
+        Assert.Equal(team.Id, principal!.FindFirst("teamId")?.Value);
+        Assert.True(principal.IsInRole(QuizRoles.Spectator));
+        Assert.False(principal.IsInRole(QuizRoles.Player));
+
+        // Connect 2 spectators -> host tracks SpectatorCount without altering leader connectivity
+        Assert.True(await engine.RegisterSpectatorConnectionAsync(team.Id, "spec-1"));
+        Assert.True(await engine.RegisterSpectatorConnectionAsync(team.Id, "spec-2"));
+
+        var hostOnline = await engine.BuildSnapshotAsync(QuizRoles.Host);
+        Assert.Equal(2, hostOnline.HostTeams!.Single(t => t.TeamId == team.Id).SpectatorCount);
+        Assert.True(hostOnline.HostTeams!.Single(t => t.TeamId == team.Id).IsConnected);
+
+        // Disconnect captain -> team MUST show offline even though 2 spectators are still connected!
+        await engine.UnregisterTeamConnectionAsync(team.Id, "conn-leader");
+        var hostCaptainOffline = await engine.BuildSnapshotAsync(QuizRoles.Host);
+        Assert.False(hostCaptainOffline.HostTeams!.Single(t => t.TeamId == team.Id).IsConnected);
+        Assert.False(hostCaptainOffline.Leaderboard.Single(t => t.TeamId == team.Id).IsConnected);
+        Assert.Equal(0, hostCaptainOffline.ConnectedTeamsCount);
+        Assert.Equal(2, hostCaptainOffline.HostTeams!.Single(t => t.TeamId == team.Id).SpectatorCount);
+
+        // Reconnect captain, play Q1, captain submits answer -> both Player & Spectator see submitted answer!
+        await engine.RegisterTeamConnectionAsync(team.Id, "conn-leader-2");
+        await engine.StartQuestionAsync(0, 0, autoStartOverride: true);
+        Assert.True((await engine.SubmitAnswerAsync(team.Id, new SubmitAnswerRequest("r1-q1", "sub-1", "Praha", null, false))).Success);
+
+        var playerSnap = await engine.BuildSnapshotAsync(QuizRoles.Player, team.Id);
+        var spectatorSnap = await engine.BuildSnapshotAsync(QuizRoles.Spectator, team.Id);
+
+        Assert.False(playerSnap.Self!.IsSpectator);
+        Assert.Equal(team.RecoveryCode, playerSnap.Self.RecoveryCode);
+        Assert.True(playerSnap.Self.HasSubmittedCurrentQuestion);
+        Assert.Equal("Praha", playerSnap.Self.SubmittedAnswerText);
+
+        Assert.True(spectatorSnap.Self!.IsSpectator);
+        Assert.Equal(string.Empty, spectatorSnap.Self.RecoveryCode); // scrubbed for spectators!
+        Assert.True(spectatorSnap.Self.HasSubmittedCurrentQuestion);
+        Assert.Equal("Praha", spectatorSnap.Self.SubmittedAnswerText);
+        Assert.Null(spectatorSnap.CurrentQuestion!.CorrectAnswer); // still hidden before reveal!
+
+        // Reveal answer -> submitted answer remains visible alongside correct answer
+        Assert.True((await engine.RevealAnswerAsync()).Success);
+        var spectatorReveal = await engine.BuildSnapshotAsync(QuizRoles.Spectator, team.Id);
+        Assert.Equal("Praha", spectatorReveal.Self!.SubmittedAnswerText);
+        Assert.Equal(AnswerEvaluation.Correct, spectatorReveal.Self.LastEvaluation);
+        Assert.Equal("Praha", spectatorReveal.CurrentQuestion!.CorrectAnswer);
+
+        // Unregistering one spectator decrements count; removing team clears remaining spectators
+        await engine.UnregisterSpectatorConnectionAsync(team.Id, "spec-1");
+        Assert.Equal(1, (await engine.BuildSnapshotAsync(QuizRoles.Host)).HostTeams!.Single().SpectatorCount);
+
+        Assert.True((await engine.RemoveTeamAsync(team.Id)).Success);
+        Assert.Empty((await engine.BuildSnapshotAsync(QuizRoles.Host)).HostTeams!);
+    }
+
     private static void WriteZipText(ZipArchive archive, string entryName, string content)
     {
         var entry = archive.CreateEntry(entryName);

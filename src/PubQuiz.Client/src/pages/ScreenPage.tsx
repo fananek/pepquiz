@@ -328,7 +328,7 @@ export function ScreenPage() {
       </header>
 
       {/* Main Projector Canvas */}
-      <main className="flex-1 flex flex-col justify-center px-6 py-6 sm:px-12 sm:py-8 max-w-7xl w-full mx-auto">
+      <main className="flex-1 flex flex-col justify-center px-4 py-5 sm:px-8 lg:px-10 sm:py-6 max-w-[96vw] xl:max-w-[1720px] 2xl:max-w-[1860px] w-full mx-auto">
         <AnimatePresence mode="wait">
           {/* 1. LOBBY */}
           {gameState.state === 'Lobby' && (
@@ -410,7 +410,7 @@ export function ScreenPage() {
               initial={{ opacity: 0, scale: 0.97 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0 }}
-              className="max-w-4xl mx-auto w-full space-y-8"
+              className="max-w-6xl mx-auto w-full space-y-8"
             >
               <div className="text-center space-y-3">
                 <h1 className="text-4xl sm:text-6xl font-black tracking-tight m-0">
@@ -535,7 +535,7 @@ export function ScreenPage() {
                 </div>
               </div>
 
-              {gameState.currentRound.isFinal && (
+              {gameState.currentRound.isFinal && gameState.jokerCount > 0 && (
                 <div className="p-6 rounded-2xl bg-[var(--accent-soft)] border-2 border-[var(--accent)] text-xl sm:text-2xl font-extrabold flex items-center justify-center gap-3">
                   <Sparkles className="w-8 h-8 text-[var(--accent)] shrink-0" aria-hidden="true" />
                   <span>
@@ -558,31 +558,54 @@ export function ScreenPage() {
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}
-              className="space-y-6 w-full"
+              className="space-y-5 w-full"
             >
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <span className="px-4 py-1.5 rounded-xl bg-[var(--accent)] text-[var(--accent-text)] font-black text-lg">
+              <div className="surface-card px-5 py-3.5 sm:px-6 sm:py-4 border-2 border-[var(--border-default)]/70 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="px-5 py-2.5 rounded-2xl bg-[var(--accent)] text-[var(--accent-text)] font-black text-xl sm:text-2xl shadow-sm tabular-nums">
                     {t.screen.questionLabel} {q.questionNumberInRound} / {q.totalQuestionsInRound}
                   </span>
-                  <span className="px-3.5 py-1.5 rounded-xl bg-[var(--bg-elevated)] font-bold text-base">
+                  <span className="px-4 py-2.5 rounded-2xl bg-[var(--bg-elevated)] border-2 border-[var(--border-default)] font-extrabold text-lg sm:text-xl">
                     {t.questionTypes[q.type]}
                   </span>
+                  {q.isFinalRound && (
+                    <span className="px-4 py-2.5 rounded-2xl bg-[var(--accent-soft)] border-2 border-[var(--accent)] text-[var(--accent)] font-black text-base sm:text-lg inline-flex items-center gap-1.5">
+                      <Sparkles className="w-5 h-5" aria-hidden="true" />
+                      {t.screen.finalRoundBadge}
+                    </span>
+                  )}
                   {gameState.state === 'QuestionReady' && (
-                    <span className="px-3.5 py-1.5 rounded-xl bg-[var(--bg-elevated)] font-bold text-base text-[var(--accent)]">
-                      {q.basePoints} b. {q.speedBonusMax > 0 ? `(+${q.speedBonusMax})` : ''}
+                    <span className="px-5 py-2.5 rounded-2xl bg-[var(--accent-soft)] border-2 border-[var(--accent)]/60 font-black text-xl sm:text-2xl text-[var(--accent)] tabular-nums">
+                      {q.basePoints.toLocaleString('cs-CZ')} {t.app.ptsUnit}{' '}
+                      {q.speedBonusMax > 0 ? `(+${q.speedBonusMax.toLocaleString('cs-CZ')})` : ''}
                     </span>
                   )}
                 </div>
 
                 {gameState.state === 'QuestionReady' ? (
-                  <div className="px-4 py-1.5 rounded-full bg-[var(--info-soft)] text-[var(--info)] font-extrabold text-base flex items-center gap-2">
-                    <Timer className="w-5 h-5" aria-hidden="true" />
-                    <span>{t.host.manualStartBadge} ({Math.round(q.timeLimitSeconds)} s)</span>
+                  <div
+                    className={`px-5 py-2.5 rounded-2xl border-2 font-extrabold text-lg sm:text-xl flex items-center gap-2.5 ${
+                      q.hasPreCountdownMedia && q.isMediaPlaying
+                        ? 'bg-[var(--success-soft)] border-[var(--success)]/50 text-[var(--success)]'
+                        : 'bg-[var(--info-soft)] border-[var(--info)]/50 text-[var(--info)]'
+                    }`}
+                  >
+                    {q.hasPreCountdownMedia ? (
+                      <Volume2 className="w-6 h-6 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Timer className="w-6 h-6 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>
+                      {q.hasPreCountdownMedia
+                        ? q.isMediaPlaying
+                          ? t.screen.mediaPlayingBadge
+                          : t.screen.mediaReadyBadge
+                        : `${t.host.manualStartBadge} (${Math.round(q.timeLimitSeconds)} s)`}
+                    </span>
                   </div>
                 ) : (
-                  <div className="text-lg font-extrabold flex items-center gap-2">
-                    <CheckCircle2 className="w-5 h-5 text-[var(--success)]" aria-hidden="true" />
+                  <div className="text-xl sm:text-2xl font-black flex items-center gap-2.5 tabular-nums">
+                    <CheckCircle2 className="w-6 h-6 text-[var(--success)] shrink-0" aria-hidden="true" />
                     <span>
                       {t.screen.answeredProgress}: {gameState.answeredTeamsCount} / {gameState.totalTeamsCount}
                     </span>
@@ -604,7 +627,11 @@ export function ScreenPage() {
                 />
               ) : (
                 <div className="w-full h-5 rounded-full bg-[var(--bg-subtle)] overflow-hidden" aria-hidden="true">
-                  <div className="h-full w-full rounded-full bg-[var(--info)] opacity-55" />
+                  <div
+                    className={`h-full w-full rounded-full opacity-60 ${
+                      q.hasPreCountdownMedia && q.isMediaPlaying ? 'bg-[var(--success)]' : 'bg-[var(--info)]'
+                    }`}
+                  />
                 </div>
               )}
 
@@ -618,7 +645,7 @@ export function ScreenPage() {
                 </div>
               )}
 
-              <div className="surface-card p-6 sm:p-10 space-y-6">
+              <div className="surface-card p-6 sm:p-8 lg:px-12 lg:py-9 space-y-6">
                 <h1 className="text-3xl sm:text-5xl font-black leading-tight text-center m-0">
                   {q.text}
                 </h1>
@@ -627,8 +654,9 @@ export function ScreenPage() {
                   <MediaPlayer
                     media={q.media}
                     token={token}
-                    autoPlay={gameState.state === 'QuestionActive'}
-                    isPaused={gameState.state === 'QuestionReady' || q.isPaused}
+                    autoPlay={gameState.state === 'QuestionActive' || q.isMediaPlaying}
+                    isPaused={gameState.state === 'QuestionReady' ? !q.isMediaPlaying : q.isPaused}
+                    playSequence={q.mediaPlaySequence}
                     large
                   />
                 )}
@@ -692,7 +720,7 @@ export function ScreenPage() {
               initial={{ opacity: 0, scale: 0.96 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0 }}
-              className="max-w-4xl mx-auto w-full text-center space-y-8"
+              className="max-w-6xl mx-auto w-full text-center space-y-8"
             >
               <div className="surface-card p-10 space-y-4">
                 <Timer className="w-16 h-16 text-[var(--accent)] mx-auto" aria-hidden="true" />

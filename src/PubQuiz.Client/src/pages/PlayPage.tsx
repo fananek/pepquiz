@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import {
   CheckCircle2,
   Clock,
+  Copy,
   Edit3,
   Eye,
   EyeOff,
@@ -12,10 +13,13 @@ import {
   LogOut,
   MessageSquare,
   PauseCircle,
+  QrCode,
   RefreshCw,
   Send,
   Sparkles,
   Timer,
+  Users,
+  Volume2,
   Wifi,
   WifiOff,
   XCircle
@@ -29,6 +33,7 @@ import { AvatarBuilder } from '../components/AvatarBuilder';
 import { CountdownBar } from '../components/CountdownBar';
 import { LeaderboardView } from '../components/LeaderboardView';
 import { ModalDialog } from '../components/ModalDialog';
+import { QrCodeDisplay } from '../components/QrCodeDisplay';
 import { SortableOrderList } from '../components/SortableOrderList';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { LanguageSwitcher } from '../components/LanguageSwitcher';
@@ -151,8 +156,8 @@ export function PlayPage() {
   const joinTabBaseId = useId();
 
   const [token, setToken] = useState<string | null>(loadSavedToken);
-  const [joinTab, setJoinTab] = useState<'new' | 'rejoin'>(() =>
-    searchParams.get('rejoin') ? 'rejoin' : 'new'
+  const [joinTab, setJoinTab] = useState<'new' | 'rejoin' | 'spectate'>(() =>
+    searchParams.get('rejoin') ? 'rejoin' : searchParams.get('watch') ? 'spectate' : 'new'
   );
 
   // Join / Avatar form state
@@ -189,13 +194,22 @@ export function PlayPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitSeq, setSubmitSeq] = useState<number | null>(null);
+  const [localSubmitted, setLocalSubmitted] = useState<{
+    questionId: string;
+    answerText: string | null;
+    orderedItems: string[] | null;
+    useJoker: boolean;
+  } | null>(null);
 
   // Pre-select jokers state
   const [preSelectedIds, setPreSelectedIds] = useState<string[]>([]);
+  const lastServerPreSelectedKeyRef = useRef<string>('');
   const [jokerSavedToast, setJokerSavedToast] = useState(false);
 
-  // Edit profile modal, bonus tasks modal & dismissed host messages
+  // Edit profile modal, spectator invite modal, bonus tasks modal & dismissed host messages
   const [editProfileOpen, setEditProfileOpen] = useState(false);
+  const [shareSpectateOpen, setShareSpectateOpen] = useState(false);
+  const [spectatorLinkCopied, setSpectatorLinkCopied] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [dismissedMsgIds, setDismissedMsgIds] = useState<string[]>([]);
   const [tasksModalOpen, setTasksModalOpen] = useState(false);
@@ -225,7 +239,10 @@ export function PlayPage() {
       }
       return next;
     });
-    void clientRef.current?.dismissMessage(messageId).catch(() => {});
+    const isSpec = Boolean(gameState?.self?.isSpectator || gameState?.role === 'Spectator');
+    if (!isSpec) {
+      void clientRef.current?.dismissMessage(messageId).catch(() => {});
+    }
   };
 
   const handleClaimBonusTask = async (taskId: string) => {
@@ -264,32 +281,57 @@ export function PlayPage() {
       : 'Připojit tým (/play) | PepQuiz Engine';
   }, [gameState?.self?.teamName]);
 
-  // Automatic 1-click recovery when opened via host's /play?rejoin=CODE link or QR!
+  // Automatic 1-click recovery (/play?rejoin=CODE) or 1-scan spectator (/play?join=CODE&watch=TEAM_ID)
   useEffect(() => {
     const rejoinParam = searchParams.get('rejoin');
-    if (!rejoinParam || autoRejoinAttempted.current) return;
-    autoRejoinAttempted.current = true;
-    setJoining(true);
-    api
-      .rejoinTeam({ recoveryCode: rejoinParam.trim().toUpperCase() })
-      .then((res) => {
-        setToken(res.token);
-        persistToken(res.token);
-        setSessionMissingNotice(null);
-        setJoinError(null);
-        setSearchParams({}, { replace: true });
-      })
-      .catch((err) => {
-        setJoinTab('rejoin');
-        setRecoveryCodeInput(rejoinParam.toUpperCase());
-        setJoinError(err instanceof Error ? err.message : 'Obnovení týmu selhalo.');
-      })
-      .finally(() => setJoining(false));
-  }, [searchParams, setSearchParams]);
+    const watchTeamParam = searchParams.get('watch');
+    const joinParam = searchParams.get('join');
 
-  // Load offline/active teams when user switches to Rejoin tab and has a 6-char JoinCode
+    if (rejoinParam && !autoRejoinAttempted.current) {
+      autoRejoinAttempted.current = true;
+      setJoining(true);
+      api
+        .rejoinTeam({ recoveryCode: rejoinParam.trim().toUpperCase() })
+        .then((res) => {
+          setToken(res.token);
+          persistToken(res.token);
+          setSessionMissingNotice(null);
+          setJoinError(null);
+          setSearchParams({}, { replace: true });
+        })
+        .catch((err) => {
+          setJoinTab('rejoin');
+          setRecoveryCodeInput(rejoinParam.toUpperCase());
+          setJoinError(err instanceof Error ? err.message : 'Obnovení týmu selhalo.');
+        })
+        .finally(() => setJoining(false));
+      return;
+    }
+
+    if (watchTeamParam && joinParam && !token && !autoRejoinAttempted.current) {
+      autoRejoinAttempted.current = true;
+      setJoining(true);
+      api
+        .spectateTeam({ joinCode: joinParam.trim().toUpperCase(), teamId: watchTeamParam.trim() })
+        .then((res) => {
+          setToken(res.token);
+          persistToken(res.token);
+          setSessionMissingNotice(null);
+          setJoinError(null);
+          setSearchParams({}, { replace: true });
+        })
+        .catch((err) => {
+          setJoinTab('spectate');
+          setJoinCode(joinParam.trim().toUpperCase());
+          setJoinError(err instanceof Error ? err.message : 'Nepodařilo se připojit ke sledování týmu.');
+        })
+        .finally(() => setJoining(false));
+    }
+  }, [searchParams, setSearchParams, token]);
+
+  // Load teams when user is on Rejoin or Spectate tab and has a 6-char JoinCode
   useEffect(() => {
-    if (token || joinTab !== 'rejoin' || joinCode.trim().length < 6) {
+    if (token || (joinTab !== 'rejoin' && joinTab !== 'spectate') || joinCode.trim().length < 6) {
       return;
     }
     let active = true;
@@ -328,6 +370,14 @@ export function PlayPage() {
       if (reason) setSessionMissingNotice(reason);
     };
 
+    const syncPreSelectedIfChanged = (ids: string[]) => {
+      const key = ids.join(',');
+      if (key !== lastServerPreSelectedKeyRef.current) {
+        lastServerPreSelectedKeyRef.current = key;
+        setPreSelectedIds(ids);
+      }
+    };
+
     // Fast HTTP state bootstrap so UI renders instantaneously on reload while WebSocket handshakes
     api
       .verifyToken(token)
@@ -343,7 +393,7 @@ export function PlayPage() {
         return api.getState(token).then((snap) => {
           if (active && snap.self) {
             setGameState(snap);
-            setPreSelectedIds(snap.self.preSelectedJokerQuestionIds);
+            syncPreSelectedIfChanged(snap.self.preSelectedJokerQuestionIds);
           }
         });
       })
@@ -360,7 +410,7 @@ export function PlayPage() {
         if (!active) return;
         setGameState(snap);
         if (snap.self) {
-          setPreSelectedIds(snap.self.preSelectedJokerQuestionIds);
+          syncPreSelectedIfChanged(snap.self.preSelectedJokerQuestionIds);
         }
       },
       onStatus: (st) => {
@@ -399,7 +449,7 @@ export function PlayPage() {
           if (!active) return;
           if (snap.self) {
             setGameState(snap);
-            setPreSelectedIds(snap.self.preSelectedJokerQuestionIds);
+            syncPreSelectedIfChanged(snap.self.preSelectedJokerQuestionIds);
           }
         })
         .catch((err) => {
@@ -476,6 +526,7 @@ export function PlayPage() {
     setUseJoker(Boolean(q.isFinalRound && draft?.useJoker));
     setSubmitError(null);
     setSubmitSeq(null);
+    setLocalSubmitted(null);
     setSubmissionId(
       draft?.submissionId ||
         `${currentQuestionId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
@@ -588,6 +639,26 @@ export function PlayPage() {
     }
   };
 
+  const handleSpectateTeam = async (team: PublicTeamSummary) => {
+    wakeLock.acquireFromGesture();
+    setJoinError(null);
+    setJoining(true);
+    try {
+      const res = await api.spectateTeam({
+        joinCode: joinCode.trim().toUpperCase(),
+        teamId: team.teamId
+      });
+      setToken(res.token);
+      persistToken(res.token);
+      setSearchParams({}, { replace: true });
+    } catch (err) {
+      wakeLock.resync();
+      setJoinError(err instanceof Error ? err.message : 'Nepodařilo se připojit ke sledování týmu.');
+    } finally {
+      setJoining(false);
+    }
+  };
+
   const handleProfileSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!clientRef.current) return;
@@ -611,6 +682,7 @@ export function PlayPage() {
   const handleLeave = () => {
     setToken(null);
     setGameState(null);
+    setLocalSubmitted(null);
     persistToken(null);
     clearAllAnswerDrafts();
   };
@@ -618,6 +690,7 @@ export function PlayPage() {
   const handleAnswerSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!clientRef.current || !gameState?.currentQuestion || submitting) return;
+    if (gameState.self?.isSpectator || gameState.role === 'Spectator') return;
 
     const q = gameState.currentQuestion;
     let answerText: string | null = null;
@@ -640,6 +713,13 @@ export function PlayPage() {
       answerText = orderedItems.join(' → ');
     }
 
+    const effectiveUseJoker = Boolean(
+      q.isFinalRound &&
+        gameState.jokerMode === 'OnDemand' &&
+        gameState.jokerCount > 0 &&
+        useJoker
+    );
+
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -648,12 +728,20 @@ export function PlayPage() {
         submissionId,
         answerText,
         orderedItems: items,
-        useJoker
+        useJoker: effectiveUseJoker
       });
       if (!res.success && !res.alreadySubmitted) {
         setSubmitError(res.error ?? 'Nepodařilo se odeslat odpověď.');
-      } else if (res.answerSequence) {
-        setSubmitSeq(res.answerSequence);
+      } else {
+        setLocalSubmitted({
+          questionId: q.id,
+          answerText,
+          orderedItems: items && items.length > 0 ? [...items] : null,
+          useJoker: effectiveUseJoker
+        });
+        if (res.answerSequence) {
+          setSubmitSeq(res.answerSequence);
+        }
       }
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Chyba spojení při odesílání. Zkuste to hned znovu.');
@@ -663,18 +751,22 @@ export function PlayPage() {
   };
 
   const togglePreSelectJoker = (qId: string) => {
-    const max = gameState?.jokerCount ?? 2;
+    const roundQuestionIds = gameState?.currentRound?.questionIds ?? [];
+    const maxForRound = Math.min(gameState?.jokerCount ?? 0, gameState?.self?.jokersRemaining ?? 0);
     setJokerSavedToast(false);
     setPreSelectedIds((prev) => {
-      if (prev.includes(qId)) return prev.filter((id) => id !== qId);
-      if (prev.length >= max) return prev;
-      return [...prev, qId];
+      const scoped = prev.filter((id) => roundQuestionIds.includes(id));
+      if (scoped.includes(qId)) return scoped.filter((id) => id !== qId);
+      if (scoped.length >= maxForRound) return scoped;
+      return [...scoped, qId];
     });
   };
 
   const savePreSelectJokers = async () => {
     if (!clientRef.current) return;
-    const res = await clientRef.current.preSelectJokers(preSelectedIds);
+    const roundQuestionIds = gameState?.currentRound?.questionIds ?? [];
+    const scoped = preSelectedIds.filter((id) => roundQuestionIds.includes(id));
+    const res = await clientRef.current.preSelectJokers(scoped);
     if (res.success) setJokerSavedToast(true);
   };
 
@@ -708,7 +800,7 @@ export function PlayPage() {
               </div>
             )}
 
-            {/* Join vs Rejoin accessible tabs */}
+            {/* Join vs Rejoin vs Spectate accessible tabs */}
             <div role="tablist" aria-label="Způsob připojení týmu" className="tablist-scroll">
               <button
                 id={`${joinTabBaseId}-new`}
@@ -724,6 +816,20 @@ export function PlayPage() {
                 Nový tým
               </button>
               <button
+                id={`${joinTabBaseId}-spectate`}
+                type="button"
+                role="tab"
+                aria-selected={joinTab === 'spectate'}
+                tabIndex={joinTab === 'spectate' ? 0 : -1}
+                onClick={() => {
+                  setJoinTab('spectate');
+                  setJoinError(null);
+                }}
+              >
+                <Users className="w-4 h-4" aria-hidden="true" />
+                {t.play.spectatorTab}
+              </button>
+              <button
                 id={`${joinTabBaseId}-rejoin`}
                 type="button"
                 role="tab"
@@ -735,7 +841,7 @@ export function PlayPage() {
                 }}
               >
                 <KeyRound className="w-4 h-4" aria-hidden="true" />
-                Vrátit se do rozehraného týmu
+                Vrátit se do týmu
               </button>
             </div>
 
@@ -807,7 +913,82 @@ export function PlayPage() {
               </form>
             </div>
 
-            {/* TAB 2: REJOIN EXISTING TEAM WITHOUT LOSING PROGRESS */}
+            {/* TAB 2: SPECTATOR MODE — FOLLOW YOUR TEAM READ-ONLY */}
+            <div role="tabpanel" aria-labelledby={`${joinTabBaseId}-spectate`} hidden={joinTab !== 'spectate'}>
+              <div className="space-y-4">
+                <div className="elevated-card p-4 space-y-3">
+                  <div className="font-extrabold text-sm">{t.play.spectatorIntroTitle}</div>
+                  <p className="text-xs text-[var(--text-secondary)] m-0">
+                    {t.play.spectatorIntroDesc}
+                  </p>
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="spectate-game-code" className="text-xs font-bold">
+                      {t.play.joinCodeLabel}
+                    </label>
+                    <input
+                      id="spectate-game-code"
+                      type="text"
+                      maxLength={8}
+                      autoCorrect="off"
+                      autoCapitalize="characters"
+                      spellCheck={false}
+                      value={joinCode}
+                      onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                      placeholder="A7B9K2"
+                      className="uppercase font-mono tracking-widest text-center font-bold"
+                    />
+                  </div>
+
+                  {loadingTeams && <p className="text-xs text-[var(--text-muted)] m-0">Načítám seznam týmů…</p>}
+
+                  {!loadingTeams && joinCode.trim().length >= 6 && rejoinTeams.length === 0 && (
+                    <p className="text-xs text-[var(--text-muted)] m-0">
+                      Pro tento kód hry zatím nebyly nalezeny žádné týmy.
+                    </p>
+                  )}
+
+                  {rejoinTeams.length > 0 && (
+                    <ul className="list-none p-0 m-0 space-y-2">
+                      {rejoinTeams.map((team) => (
+                        <li
+                          key={team.teamId}
+                          className="surface-card p-3 flex items-center justify-between gap-2"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <TeamAvatar avatarId={team.avatarId} avatarColor={team.avatarColor} size="sm" />
+                            <div className="min-w-0">
+                              <div className="font-bold text-sm truncate">{team.name}</div>
+                              <div className="text-xs text-[var(--text-secondary)]">
+                                {team.score.toLocaleString('cs-CZ')} b. •{' '}
+                                {team.isConnected ? 'Online' : 'Offline'}
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={joining}
+                            onClick={() => void handleSpectateTeam(team)}
+                            className="btn-primary !py-1.5 !px-3 !min-h-[38px] text-xs shrink-0"
+                          >
+                            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{t.play.spectatorWatchBtn}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                {joinError && (
+                  <div role="alert" className="p-3 rounded-xl bg-[var(--danger-soft)] text-[var(--danger)] text-sm font-semibold flex items-center gap-2">
+                    <XCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>{joinError}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* TAB 3: REJOIN EXISTING TEAM WITHOUT LOSING PROGRESS */}
             <div role="tabpanel" aria-labelledby={`${joinTabBaseId}-rejoin`} hidden={joinTab !== 'rejoin'}>
               <div className="space-y-5">
                 <form onSubmit={handleRejoinByCode} className="elevated-card p-4 space-y-3">
@@ -949,6 +1130,85 @@ export function PlayPage() {
   const self = gameState.self;
   const q = gameState.currentQuestion;
   const isFinalRound = gameState.currentRound?.isFinal ?? false;
+  const isSpectator = Boolean(self.isSpectator || gameState.role === 'Spectator');
+
+  const matchingLocalSubmit =
+    q && localSubmitted && localSubmitted.questionId === q.id ? localSubmitted : null;
+  const effectiveHasSubmitted = Boolean(self.hasSubmittedCurrentQuestion || matchingLocalSubmit);
+  const effectiveSubmittedOrdered =
+    self.submittedOrderedItems && self.submittedOrderedItems.length > 0
+      ? self.submittedOrderedItems
+      : matchingLocalSubmit?.orderedItems && matchingLocalSubmit.orderedItems.length > 0
+        ? matchingLocalSubmit.orderedItems
+        : null;
+  const effectiveSubmittedText =
+    self.submittedAnswerText ?? matchingLocalSubmit?.answerText ?? null;
+  const effectiveJokerActive = Boolean(
+    q?.isFinalRound &&
+      gameState.jokerCount > 0 &&
+      (self.currentQuestionJokerActive ||
+        matchingLocalSubmit?.useJoker ||
+        (!effectiveHasSubmitted && !isSpectator && gameState.jokerMode === 'OnDemand' && useJoker))
+  );
+
+  const spectatorShareUrl = (() => {
+    if (!gameState.joinCode || !self.teamId) return '';
+    try {
+      const parsed = new URL(gameState.joinUrl);
+      parsed.searchParams.set('join', gameState.joinCode);
+      parsed.searchParams.set('watch', self.teamId);
+      return parsed.toString();
+    } catch {
+      return typeof window !== 'undefined'
+        ? `${window.location.origin}/play?join=${encodeURIComponent(gameState.joinCode)}&watch=${encodeURIComponent(self.teamId)}`
+        : '';
+    }
+  })();
+
+  const handleCopySpectatorLink = () => {
+    if (!spectatorShareUrl) return;
+    void navigator.clipboard?.writeText(spectatorShareUrl).then(() => {
+      setSpectatorLinkCopied(true);
+      window.setTimeout(() => setSpectatorLinkCopied(false), 2000);
+    });
+  };
+
+  const renderSubmittedAnswerBox = () => {
+    if (!effectiveHasSubmitted) return null;
+    const mcIndex =
+      q?.type === 'MultipleChoice' && q.options && effectiveSubmittedText
+        ? q.options.indexOf(effectiveSubmittedText)
+        : -1;
+
+    return (
+      <div className="elevated-card p-3.5 text-left space-y-2 border border-[var(--border-default)]">
+        <div className="text-xs font-extrabold uppercase text-[var(--text-muted)]">
+          {t.play.yourSubmittedAnswer}
+        </div>
+        {effectiveSubmittedOrdered ? (
+          <ol className="list-none p-0 m-0 space-y-1.5">
+            {effectiveSubmittedOrdered.map((item, idx) => (
+              <li key={`${item}-${idx}`} className="flex items-center gap-2 font-bold text-sm sm:text-base">
+                <span className="w-6 h-6 rounded-full bg-[var(--accent)] text-[var(--accent-text)] font-black text-xs flex items-center justify-center shrink-0 tabular-nums">
+                  {idx + 1}
+                </span>
+                <span className="leading-snug">{item}</span>
+              </li>
+            ))}
+          </ol>
+        ) : mcIndex >= 0 ? (
+          <div className="flex items-center gap-2.5 font-extrabold text-base">
+            <span className="w-8 h-8 rounded-lg bg-[var(--accent)] text-[var(--accent-text)] font-black text-sm flex items-center justify-center shrink-0">
+              {OPTION_LETTERS[mcIndex] ?? mcIndex + 1}
+            </span>
+            <span className="leading-snug">{effectiveSubmittedText}</span>
+          </div>
+        ) : (
+          <div className="font-extrabold text-base break-words">{effectiveSubmittedText}</div>
+        )}
+      </div>
+    );
+  };
 
   const keepAwakeLabel = !wakeLock.preferred
     ? t.play.keepAwakeOff
@@ -975,25 +1235,62 @@ export function PlayPage() {
       {/* Compact Mobile Top Header */}
       <header className="sticky top-0 z-30 px-3 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-sm">
         <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={openEditProfile}
-            className="flex items-center gap-2.5 min-w-0 bg-transparent border-0 p-0 text-left text-inherit cursor-pointer"
-            aria-label={`${t.play.editProfile}: ${self.teamName}`}
-          >
-            <TeamAvatar avatarId={self.avatarId} avatarColor={self.avatarColor} size="sm" />
-            <div className="min-w-0">
-              <div className="font-extrabold text-sm sm:text-base truncate leading-tight flex items-center gap-1">
-                <span className="truncate">{self.teamName}</span>
-                <Edit3 className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
-              </div>
-              <div className="text-xs font-bold text-[var(--accent)] tabular-nums">
-                {self.score.toLocaleString('cs-CZ')} b. {self.rank > 0 ? `• #${self.rank}` : ''}
+          {isSpectator ? (
+            <div className="flex items-center gap-2.5 min-w-0 text-left">
+              <TeamAvatar avatarId={self.avatarId} avatarColor={self.avatarColor} size="sm" />
+              <div className="min-w-0">
+                <div className="font-extrabold text-sm sm:text-base truncate leading-tight flex items-center gap-1.5">
+                  <span className="truncate">{self.teamName}</span>
+                  <span className="px-1.5 py-0.5 rounded-md bg-[var(--info-soft)] text-[var(--info)] text-[10px] font-black uppercase shrink-0">
+                    {t.play.spectatorBadge}
+                  </span>
+                </div>
+                <div className="text-xs font-bold text-[var(--accent)] tabular-nums">
+                  {self.score.toLocaleString('cs-CZ')} b. {self.rank > 0 ? `• #${self.rank}` : ''}
+                </div>
               </div>
             </div>
-          </button>
+          ) : (
+            <button
+              type="button"
+              onClick={openEditProfile}
+              className="flex items-center gap-2.5 min-w-0 bg-transparent border-0 p-0 text-left text-inherit cursor-pointer"
+              aria-label={`${t.play.editProfile}: ${self.teamName}`}
+            >
+              <TeamAvatar avatarId={self.avatarId} avatarColor={self.avatarColor} size="sm" />
+              <div className="min-w-0">
+                <div className="font-extrabold text-sm sm:text-base truncate leading-tight flex items-center gap-1">
+                  <span className="truncate">{self.teamName}</span>
+                  <Edit3 className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
+                </div>
+                <div className="text-xs font-bold text-[var(--accent)] tabular-nums">
+                  {self.score.toLocaleString('cs-CZ')} b. {self.rank > 0 ? `• #${self.rank}` : ''}
+                </div>
+              </div>
+            </button>
+          )}
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {spectatorShareUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSpectatorLinkCopied(false);
+                  setShareSpectateOpen((v) => !v);
+                }}
+                aria-pressed={shareSpectateOpen}
+                aria-label={shareSpectateOpen ? t.play.spectatorQrHide : t.play.spectatorQrShow}
+                title={shareSpectateOpen ? t.play.spectatorQrHide : t.play.spectatorQrShow}
+                className={`inline-flex items-center justify-center gap-1.5 text-xs font-bold px-2.5 py-2 min-h-[40px] rounded-xl border cursor-pointer transition-colors ${
+                  shareSpectateOpen
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/40'
+                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--accent)]/50'
+                }`}
+              >
+                <QrCode className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">{t.play.spectatorQrShort}</span>
+              </button>
+            )}
             {gameState.state !== 'Finished' && (
               <button
                 type="button"
@@ -1040,7 +1337,9 @@ export function PlayPage() {
               ) : (
                 <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
               )}
-              <span>{connStatus === 'connected' ? t.app.connected : t.app.reconnecting}</span>
+              <span className={connStatus === 'connected' ? 'hidden sm:inline' : ''}>
+                {connStatus === 'connected' ? t.app.connected : t.app.reconnecting}
+              </span>
             </button>
             <ThemeToggle />
           </div>
@@ -1121,17 +1420,27 @@ export function PlayPage() {
               <TeamAvatar avatarId={self.avatarId} avatarColor={self.avatarColor} size="xl" />
             </div>
             <div>
+              {isSpectator && (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--info-soft)] text-[var(--info)] text-xs font-black uppercase mb-2">
+                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                  {t.play.spectatorBadge}
+                </div>
+              )}
               <h1 className="text-2xl font-black m-0">{t.play.inLobbyTitle}</h1>
-              <p className="text-[var(--text-secondary)] mt-1 mb-0">{t.play.inLobbyDesc}</p>
+              <p className="text-[var(--text-secondary)] mt-1 mb-0">
+                {isSpectator ? t.play.spectatorInLobbyDesc : t.play.inLobbyDesc}
+              </p>
             </div>
             <div className="elevated-card p-3.5 text-sm space-y-1">
               <div className="font-bold">
                 {gameState.quizTitle} • {gameState.totalTeamsCount} týmů v lobby
               </div>
-              <div className="text-xs text-[var(--text-secondary)]">
-                Kód pro obnovení týmu (při změně telefonu):{' '}
-                <strong className="font-mono text-sm text-[var(--text-primary)]">{self.recoveryCode}</strong>
-              </div>
+              {!isSpectator && self.recoveryCode && (
+                <div className="text-xs text-[var(--text-secondary)]">
+                  Kód pro obnovení týmu (při změně telefonu):{' '}
+                  <strong className="font-mono text-sm text-[var(--text-primary)]">{self.recoveryCode}</strong>
+                </div>
+              )}
             </div>
             {wakeLock.preferred && (
               wakeLock.status === 'unsupported' ? (
@@ -1162,13 +1471,29 @@ export function PlayPage() {
               )
             )}
             <div className="flex gap-2 justify-center flex-wrap">
-              <button type="button" onClick={openEditProfile} className="btn-primary">
-                <Edit3 className="w-4 h-4" aria-hidden="true" />
-                {t.play.editProfile} / Avatar
-              </button>
+              {!isSpectator && (
+                <button type="button" onClick={openEditProfile} className="btn-primary">
+                  <Edit3 className="w-4 h-4" aria-hidden="true" />
+                  {t.play.editProfile} / Avatar
+                </button>
+              )}
+              {spectatorShareUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSpectatorLinkCopied(false);
+                    setShareSpectateOpen((v) => !v);
+                  }}
+                  aria-pressed={shareSpectateOpen}
+                  className="btn-secondary"
+                >
+                  <QrCode className="w-4 h-4" aria-hidden="true" />
+                  {shareSpectateOpen ? t.play.spectatorQrHide : t.play.spectatorShareBtn}
+                </button>
+              )}
               <button type="button" onClick={handleLeave} className="btn-secondary text-[var(--danger)]">
                 <LogOut className="w-4 h-4" aria-hidden="true" />
-                {t.play.leaveTeam}
+                {isSpectator ? t.play.spectatorLeave : t.play.leaveTeam}
               </button>
             </div>
           </section>
@@ -1298,61 +1623,75 @@ export function PlayPage() {
               )}
             </div>
 
-            {isFinalRound && gameState.jokerMode === 'PreSelect' && (
-              <div className="p-4 rounded-2xl bg-[var(--accent-soft)] border-2 border-[var(--accent)] space-y-4">
-                <div className="flex items-start gap-2.5">
-                  <Sparkles className="w-6 h-6 text-[var(--accent)] shrink-0 mt-0.5" aria-hidden="true" />
-                  <div>
-                    <h2 className="text-base font-extrabold m-0">
-                      {formatTemplate(t.play.jokerPreSelectTitle, { count: gameState.jokerCount })}
-                    </h2>
-                    <p className="text-xs text-[var(--text-secondary)] mt-1 mb-0">
-                      {t.play.jokerPreSelectDesc}
-                    </p>
+            {isFinalRound && gameState.jokerCount > 0 && gameState.jokerMode === 'PreSelect' && (() => {
+              const roundQIds = gameState.currentRound.questionIds;
+              const selectedInRound = (isSpectator ? self.preSelectedJokerQuestionIds : preSelectedIds).filter((id) =>
+                roundQIds.includes(id)
+              );
+              const maxForRound = Math.min(gameState.jokerCount, self.jokersRemaining);
+              return (
+                <div className="p-4 rounded-2xl bg-[var(--accent-soft)] border-2 border-[var(--accent)] space-y-4">
+                  <div className="flex items-start gap-2.5">
+                    <Sparkles className="w-6 h-6 text-[var(--accent)] shrink-0 mt-0.5" aria-hidden="true" />
+                    <div>
+                      <h2 className="text-base font-extrabold m-0">
+                        {formatTemplate(t.play.jokerPreSelectTitle, { count: maxForRound })}
+                      </h2>
+                      <p className="text-xs text-[var(--text-secondary)] mt-1 mb-0">
+                        {isSpectator ? t.play.spectatorJokerReadOnly : t.play.jokerPreSelectDesc}
+                      </p>
+                    </div>
                   </div>
-                </div>
 
-                <div className="grid grid-cols-5 gap-2">
-                  {gameState.currentRound.questionIds.map((qId, idx) => {
-                    const selected = preSelectedIds.includes(qId);
-                    return (
+                  <div className="grid grid-cols-5 gap-2">
+                    {roundQIds.map((qId, idx) => {
+                      const selected = selectedInRound.includes(qId);
+                      return (
+                        <button
+                          key={qId}
+                          type="button"
+                          disabled={isSpectator || maxForRound <= 0}
+                          onClick={() => togglePreSelectJoker(qId)}
+                          aria-pressed={selected}
+                          className={`min-h-[48px] rounded-xl font-black text-lg border-2 transition-all ${
+                            isSpectator ? 'cursor-default' : 'cursor-pointer'
+                          } ${
+                            selected
+                              ? 'bg-[var(--accent)] text-[var(--accent-text)] border-[var(--accent)] scale-105'
+                              : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-default)]'
+                          } disabled:opacity-70`}
+                        >
+                          #{idx + 1}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {!isSpectator && (
+                    <>
                       <button
-                        key={qId}
                         type="button"
-                        onClick={() => togglePreSelectJoker(qId)}
-                        aria-pressed={selected}
-                        className={`min-h-[48px] rounded-xl font-black text-lg border-2 cursor-pointer transition-all ${
-                          selected
-                            ? 'bg-[var(--accent)] text-[var(--accent-text)] border-[var(--accent)] scale-105'
-                            : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-default)]'
-                        }`}
+                        onClick={savePreSelectJokers}
+                        disabled={maxForRound <= 0}
+                        className="btn-primary w-full"
                       >
-                        #{idx + 1}
+                        {formatTemplate(t.play.jokerPreSelectSave, {
+                          selected: selectedInRound.length,
+                          max: maxForRound
+                        })}
                       </button>
-                    );
-                  })}
+                      {jokerSavedToast && (
+                        <p role="status" className="text-center text-sm font-bold text-[var(--success)] m-0">
+                          ✓ {t.play.jokerSaved}
+                        </p>
+                      )}
+                    </>
+                  )}
                 </div>
+              );
+            })()}
 
-                <button
-                  type="button"
-                  onClick={savePreSelectJokers}
-                  disabled={preSelectedIds.length === 0}
-                  className="btn-primary w-full"
-                >
-                  {formatTemplate(t.play.jokerPreSelectSave, {
-                    selected: preSelectedIds.length,
-                    max: gameState.jokerCount
-                  })}
-                </button>
-                {jokerSavedToast && (
-                  <p role="status" className="text-center text-sm font-bold text-[var(--success)] m-0">
-                    ✓ {t.play.jokerSaved}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {isFinalRound && gameState.jokerMode === 'OnDemand' && (
+            {isFinalRound && gameState.jokerCount > 0 && gameState.jokerMode === 'OnDemand' && (
               <div className="p-4 rounded-2xl bg-[var(--accent-soft)] border-2 border-[var(--accent)] text-sm font-semibold flex items-center gap-3">
                 <Sparkles className="w-6 h-6 text-[var(--accent)] shrink-0" aria-hidden="true" />
                 <span>
@@ -1363,7 +1702,7 @@ export function PlayPage() {
           </section>
         )}
 
-        {/* 4A. QUESTION READY (Waiting for host to start countdown!) */}
+        {/* 4A. QUESTION READY (Waiting for host to play media or start countdown!) */}
         {gameState.state === 'QuestionReady' && q && (
           <section className="surface-card p-6 text-center space-y-4 border-2 border-[var(--info)]">
             <div className="flex items-center justify-between text-xs font-extrabold text-[var(--text-secondary)]">
@@ -1374,16 +1713,33 @@ export function PlayPage() {
                 {q.basePoints} b. {q.speedBonusMax > 0 ? `+${q.speedBonusMax}` : ''}
               </span>
             </div>
-            <Timer className="w-12 h-12 text-[var(--info)] mx-auto" aria-hidden="true" />
+            {q.hasPreCountdownMedia ? (
+              <Volume2
+                className={`w-12 h-12 mx-auto ${q.isMediaPlaying ? 'text-[var(--success)]' : 'text-[var(--info)]'}`}
+                aria-hidden="true"
+              />
+            ) : (
+              <Timer className="w-12 h-12 text-[var(--info)] mx-auto" aria-hidden="true" />
+            )}
             <h1 className="text-xl font-black m-0 leading-snug">{q.text}</h1>
-            {q.isFinalRound && gameState.jokerMode === 'PreSelect' && self.currentQuestionJokerActive && (
+            {q.isFinalRound && gameState.jokerCount > 0 && gameState.jokerMode === 'PreSelect' && self.currentQuestionJokerActive && (
               <div className="p-2.5 rounded-xl bg-[var(--accent)] text-[var(--accent-text)] font-black text-sm inline-flex items-center gap-1.5">
                 <Sparkles className="w-4 h-4" aria-hidden="true" />
                 {t.play.jokerActiveBadge}
               </div>
             )}
-            <div className="p-3.5 rounded-xl bg-[var(--info-soft)] text-[var(--info)] font-bold text-sm">
-              Moderátor čte otázku – připravte se, odpočet za chvíli začne!
+            <div
+              className={`p-3.5 rounded-xl font-bold text-sm ${
+                q.hasPreCountdownMedia && q.isMediaPlaying
+                  ? 'bg-[var(--success-soft)] text-[var(--success)]'
+                  : 'bg-[var(--info-soft)] text-[var(--info)]'
+              }`}
+            >
+              {q.hasPreCountdownMedia
+                ? q.isMediaPlaying
+                  ? t.play.readyPlayingMedia
+                  : t.play.readyWaitingMedia
+                : 'Moderátor čte otázku – připravte se, odpočet za chvíli začne!'}
             </div>
           </section>
         )}
@@ -1412,11 +1768,7 @@ export function PlayPage() {
                 clockOffsetMs={clockOffsetMs}
                 basePoints={q.basePoints}
                 speedBonusMax={q.speedBonusMax}
-                jokerActive={Boolean(
-                  q.isFinalRound &&
-                    (self.currentQuestionJokerActive ||
-                      (!self.hasSubmittedCurrentQuestion && gameState.jokerMode === 'OnDemand' && useJoker))
-                )}
+                jokerActive={effectiveJokerActive}
               />
 
               <h1 className="text-lg sm:text-xl font-black m-0 leading-snug">{q.text}</h1>
@@ -1432,38 +1784,90 @@ export function PlayPage() {
               </div>
             )}
 
-            {self.hasSubmittedCurrentQuestion ? (
-              <div className="surface-card p-6 text-center space-y-3 border-2 border-[var(--success)]">
-                <CheckCircle2 className="w-14 h-14 text-[var(--success)] mx-auto" aria-hidden="true" />
+            {effectiveHasSubmitted ? (
+              <div className="surface-card p-5 sm:p-6 text-center space-y-3.5 border-2 border-[var(--success)]">
+                <CheckCircle2 className="w-12 h-12 text-[var(--success)] mx-auto" aria-hidden="true" />
                 <h2 className="text-2xl font-black m-0">{t.play.submittedTitle}</h2>
-                {submitSeq && (
-                  <div className="inline-block px-3 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] font-extrabold text-sm">
-                    {t.play.submittedOrder}: #{submitSeq}
-                  </div>
-                )}
-                {self.currentQuestionJokerActive && (
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--accent)] text-[var(--accent-text)] font-black text-xs ml-2">
-                    <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                    {t.play.jokerActiveBadge}
-                  </div>
-                )}
-                <div className="elevated-card p-3 font-bold text-base">
-                  {self.submittedOrderedItems
-                    ? self.submittedOrderedItems.join(' → ')
-                    : self.submittedAnswerText}
+                <div className="flex items-center justify-center gap-2 flex-wrap">
+                  {submitSeq && (
+                    <span className="px-3 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] font-extrabold text-sm">
+                      {t.play.submittedOrder}: #{submitSeq}
+                    </span>
+                  )}
+                  {effectiveJokerActive && (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--accent)] text-[var(--accent-text)] font-black text-xs">
+                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                      {t.play.jokerActiveBadge}
+                    </span>
+                  )}
                 </div>
+                {renderSubmittedAnswerBox()}
                 <p className="text-sm text-[var(--text-secondary)] m-0">{t.play.submittedWaiting}</p>
+              </div>
+            ) : isSpectator ? (
+              <div className="space-y-3">
+                <div
+                  role="status"
+                  className="p-3.5 rounded-2xl bg-[var(--info-soft)] border border-[var(--info)]/50 text-[var(--info)] text-sm font-bold flex items-center gap-2.5"
+                >
+                  <Eye className="w-5 h-5 shrink-0" aria-hidden="true" />
+                  <span>{t.play.spectatorBanner}</span>
+                </div>
+
+                {q.isFinalRound && gameState.jokerCount > 0 && gameState.jokerMode === 'PreSelect' && self.currentQuestionJokerActive && (
+                  <div className="p-3 rounded-2xl bg-[var(--accent)] text-[var(--accent-text)] font-black text-center flex items-center justify-center gap-2 text-sm">
+                    <Sparkles className="w-4 h-4" aria-hidden="true" />
+                    <span>{t.play.jokerActiveBadge}</span>
+                  </div>
+                )}
+
+                {q.type === 'MultipleChoice' && q.options && (
+                  <div className="space-y-2.5">
+                    {q.options.map((opt, idx) => (
+                      <div
+                        key={idx}
+                        className="w-full text-left p-4 rounded-2xl border-2 border-[var(--border-subtle)] bg-[var(--bg-surface)] font-bold text-base flex items-center gap-3.5"
+                      >
+                        <span className="w-9 h-9 rounded-xl bg-[var(--bg-elevated)] text-[var(--text-primary)] font-black flex items-center justify-center shrink-0">
+                          {OPTION_LETTERS[idx] ?? idx + 1}
+                        </span>
+                        <span className="leading-snug">{opt}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {q.type === 'Ordering' && q.options && (
+                  <div className="surface-card p-4 space-y-2">
+                    <div className="text-xs font-extrabold uppercase text-[var(--text-muted)]">
+                      {t.questionTypes.Ordering}
+                    </div>
+                    <ul className="list-none p-0 m-0 space-y-2">
+                      {q.options.map((item, idx) => (
+                        <li
+                          key={idx}
+                          className="elevated-card p-3 font-bold text-base flex items-center gap-2.5"
+                        >
+                          <span className="w-6 h-6 rounded-full bg-[var(--bg-surface)] border border-[var(--border-default)] text-xs font-black flex items-center justify-center shrink-0">
+                            {idx + 1}
+                          </span>
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             ) : (
               <form onSubmit={handleAnswerSubmit} className="space-y-4">
-                {q.isFinalRound && gameState.jokerMode === 'PreSelect' && self.currentQuestionJokerActive && (
+                {q.isFinalRound && gameState.jokerCount > 0 && gameState.jokerMode === 'PreSelect' && self.currentQuestionJokerActive && (
                   <div className="p-3.5 rounded-2xl bg-[var(--accent)] text-[var(--accent-text)] font-black text-center flex items-center justify-center gap-2">
                     <Sparkles className="w-5 h-5" aria-hidden="true" />
                     <span>{t.play.jokerActiveBadge}</span>
                   </div>
                 )}
 
-                {q.isFinalRound && gameState.jokerMode === 'OnDemand' && (
+                {q.isFinalRound && gameState.jokerCount > 0 && gameState.jokerMode === 'OnDemand' && (
                   <button
                     type="button"
                     disabled={self.jokersRemaining <= 0 || q.isPaused}
@@ -1576,16 +1980,21 @@ export function PlayPage() {
 
         {/* 5. QUESTION LOCKED */}
         {gameState.state === 'QuestionLocked' && (
-          <section className="surface-card p-6 text-center space-y-4">
+          <section className="surface-card p-5 sm:p-6 text-center space-y-4">
             <h1 className="text-2xl font-black m-0">{t.states.QuestionLocked}</h1>
             <p className="text-[var(--text-secondary)] m-0">{t.play.lockedNotice}</p>
-            {self.hasSubmittedCurrentQuestion && (
-              <div className="elevated-card p-4 font-bold">
-                {self.submittedOrderedItems
-                  ? self.submittedOrderedItems.join(' → ')
-                  : self.submittedAnswerText}
+            {q && (
+              <p className="text-base font-extrabold m-0 leading-snug text-[var(--text-primary)]">
+                {q.text}
+              </p>
+            )}
+            {effectiveJokerActive && (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--accent)] text-[var(--accent-text)] font-black text-xs">
+                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                {t.play.jokerActiveBadge}
               </div>
             )}
+            {renderSubmittedAnswerBox()}
           </section>
         )}
 
@@ -1614,7 +2023,7 @@ export function PlayPage() {
                   ? t.play.revealCorrect
                   : self.lastEvaluation === 'HalfPoint'
                     ? t.play.revealHalf
-                    : self.hasSubmittedCurrentQuestion
+                    : effectiveHasSubmitted
                       ? t.play.revealWrong
                       : t.play.revealMissed}
               </h1>
@@ -1622,6 +2031,8 @@ export function PlayPage() {
               <div className="text-3xl font-black tabular-nums">
                 {self.lastPointsAwarded > 0 ? `+${self.lastPointsAwarded}` : self.lastPointsAwarded} b.
               </div>
+
+              {renderSubmittedAnswerBox()}
 
               <div className="elevated-card p-3.5 text-left space-y-1">
                 <div className="text-xs font-extrabold uppercase text-[var(--text-muted)]">
@@ -1669,7 +2080,7 @@ export function PlayPage() {
       >
         <div className="space-y-4">
           <p className="text-xs sm:text-sm text-[var(--text-secondary)] m-0">
-            {t.play.bonusTasksHint}
+            {isSpectator ? t.play.spectatorBonusReadOnly : t.play.bonusTasksHint}
           </p>
 
           {taskFeedback && (
@@ -1697,7 +2108,7 @@ export function PlayPage() {
               const pendingCount = myClaims.filter((c) => c.status === 'Pending').length;
               const reachedMax = approvedCount >= task.maxCompletionsPerTeam;
               const waitingMax = !reachedMax && approvedCount + pendingCount >= task.maxCompletionsPerTeam;
-              const canClaim = !reachedMax && !waitingMax && gameState.state !== 'Finished';
+              const canClaim = !isSpectator && !reachedMax && !waitingMax && gameState.state !== 'Finished';
 
               return (
                 <div key={task.id} className="elevated-card p-3.5 space-y-2.5">
@@ -1870,6 +2281,57 @@ export function PlayPage() {
             </button>
           </div>
         </form>
+      </ModalDialog>
+
+      {/* Invite Teammates as Read-Only Spectators QR Modal (toggleable anytime during quiz) */}
+      <ModalDialog
+        open={shareSpectateOpen}
+        onClose={() => {
+          setShareSpectateOpen(false);
+          setSpectatorLinkCopied(false);
+        }}
+        title={t.play.spectatorShareTitle}
+      >
+        <div className="space-y-4 text-center">
+          <p className="text-sm text-[var(--text-secondary)] m-0">
+            {t.play.spectatorShareDesc}
+          </p>
+          {spectatorShareUrl && (
+            <div className="flex justify-center">
+              <QrCodeDisplay
+                value={spectatorShareUrl}
+                size={220}
+                label={`QR kód pro sledování týmu ${self.teamName}`}
+              />
+            </div>
+          )}
+          <div className="elevated-card p-3 text-xs space-y-1">
+            <div className="font-bold text-[var(--text-primary)]">{self.teamName}</div>
+            <div className="font-mono text-[var(--text-secondary)] break-all">{spectatorShareUrl}</div>
+          </div>
+          <div className="flex justify-center gap-2 flex-wrap">
+            {spectatorShareUrl && (
+              <button type="button" onClick={handleCopySpectatorLink} className="btn-secondary">
+                {spectatorLinkCopied ? (
+                  <CheckCircle2 className="w-4 h-4 text-[var(--success)]" aria-hidden="true" />
+                ) : (
+                  <Copy className="w-4 h-4" aria-hidden="true" />
+                )}
+                {spectatorLinkCopied ? t.play.spectatorShareCopied : t.play.spectatorShareCopy}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setShareSpectateOpen(false);
+                setSpectatorLinkCopied(false);
+              }}
+              className="btn-primary"
+            >
+              {t.play.spectatorQrHide}
+            </button>
+          </div>
+        </div>
       </ModalDialog>
     </div>
   );

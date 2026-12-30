@@ -12,6 +12,7 @@ public sealed class QuizHub : Hub
     public const string HostsGroup = "role:hosts";
     public const string ScreensGroup = "role:screens";
     public static string TeamGroup(string teamId) => $"team:{teamId}";
+    public static string SpectatorTeamGroup(string teamId) => $"spectator:{teamId}";
 
     private readonly GameEngineService _engine;
 
@@ -44,6 +45,17 @@ public sealed class QuizHub : Hub
             }
             await Groups.AddToGroupAsync(Context.ConnectionId, TeamGroup(teamId));
         }
+        else if (role == QuizRoles.Spectator && !string.IsNullOrWhiteSpace(teamId))
+        {
+            var exists = await _engine.RegisterSpectatorConnectionAsync(teamId, Context.ConnectionId);
+            if (!exists)
+            {
+                await Clients.Caller.SendAsync("SessionTeamMissing");
+                await base.OnConnectedAsync();
+                return;
+            }
+            await Groups.AddToGroupAsync(Context.ConnectionId, SpectatorTeamGroup(teamId));
+        }
 
         var snapshot = await _engine.BuildSnapshotAsync(role, teamId);
         await Clients.Caller.SendAsync("GameStateUpdated", snapshot);
@@ -60,14 +72,19 @@ public sealed class QuizHub : Hub
         {
             await _engine.UnregisterTeamConnectionAsync(teamId, Context.ConnectionId);
         }
+        else if (role == QuizRoles.Spectator && !string.IsNullOrWhiteSpace(teamId))
+        {
+            await _engine.UnregisterSpectatorConnectionAsync(teamId, Context.ConnectionId);
+        }
 
         await base.OnDisconnectedAsync(exception);
     }
 
     public async Task<long> SyncClock(long clientSentMs, int? reportedOneWayLatencyMs = null)
     {
+        var role = Context.User?.FindFirstValue(ClaimTypes.Role);
         var teamId = Context.User?.FindFirstValue("teamId");
-        if (!string.IsNullOrWhiteSpace(teamId) && reportedOneWayLatencyMs.HasValue)
+        if (role == QuizRoles.Player && !string.IsNullOrWhiteSpace(teamId) && reportedOneWayLatencyMs.HasValue)
         {
             await _engine.UpdateTeamLatencyAsync(teamId, reportedOneWayLatencyMs.Value);
         }

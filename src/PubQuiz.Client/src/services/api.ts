@@ -103,6 +103,12 @@ export const api = {
       body: JSON.stringify(payload)
     });
   },
+  spectateTeam(payload: { joinCode: string; teamId: string }) {
+    return requestJson<AuthTokenResponse>('/api/auth/spectate', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
   getTeamsForRejoin(joinCode: string) {
     return requestJson<PublicTeamSummary[]>(
       `/api/auth/teams-for-rejoin?joinCode=${encodeURIComponent(joinCode)}`,
@@ -151,6 +157,9 @@ export const api = {
     if (autoStart !== undefined) params.set('autoStart', String(autoStart));
     const qs = params.toString() ? `?${params.toString()}` : '';
     return requestJson(`/api/host/game/question${qs}`, { method: 'POST' }, token);
+  },
+  playQuestionMedia(token: string) {
+    return requestJson('/api/host/game/play-media', { method: 'POST' }, token);
   },
   startCountdown(token: string) {
     return requestJson('/api/host/game/start-countdown', { method: 'POST' }, token);
