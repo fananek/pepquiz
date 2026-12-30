@@ -99,6 +99,7 @@ export interface ActiveQuestionPublic {
   hasPreCountdownMedia: boolean;
   isMediaPlaying: boolean;
   mediaPlaySequence: number;
+  lockReason?: 'allAnswered' | 'timeExpired' | 'manual' | null;
   correctAnswer?: string | null;
   correctOrder?: string[] | null;
   acceptedAnswers?: string[] | null;

@@ -1,0 +1,1102 @@
+{
+  "id": "hospodsky-kviz-01-import",
+  "title": "Testovaci kombo",
+  "description": "Klasick\u00FD celove\u010Dern\u00ED hospodsk\u00FD kv\u00EDz: 5 z\u00E1kladn\u00EDch kol po 12 ot\u00E1zk\u00E1ch \u002B 10ot\u00E1zkov\u00E9 fin\u00E1le o dvojn\u00E1sobn\u00E9 body.",
+  "defaultLanguage": "cs",
+  "rules": [
+    "Hrajeme 5 z\u00E1kladn\u00EDch kol po 12 ot\u00E1zk\u00E1ch (1 000 b. za ot\u00E1zku) a 1 fin\u00E1lov\u00E9 kolo o 10 ot\u00E1zk\u00E1ch (2 000 b.).",
+    "Rychlostn\u00ED bonus a\u017E \u002B200 bod\u016F se za\u010D\u00EDn\u00E1 odpo\u010D\u00EDt\u00E1vat po 5 sekund\u00E1ch na p\u0159e\u010Dten\u00ED ot\u00E1zky.",
+    "U otev\u0159en\u00FDch odpov\u011Bd\u00ED syst\u00E9m toleruje p\u0159eklepy a chyb\u011Bj\u00EDc\u00ED diakritiku; sporn\u00E9 odpov\u011Bdi \u0159e\u0161\u00ED moder\u00E1tor.",
+    "P\u0159ed startem fin\u00E1lov\u00E9ho kola si ka\u017Ed\u00FD t\u00FDm na mobilu naslepo vybere 2 ot\u00E1zky pro \u017Dol\u00EDka (2\u00D7 body / -50 % za chybu).",
+    "Mobily u stolu slou\u017E\u00ED jen k odes\u00EDl\u00E1n\u00ED odpov\u011Bd\u00ED \u2013 nehledejte n\u00E1pov\u011Bdy na internetu!"
+  ],
+  "settings": {
+    "defaultTimeLimitSeconds": 30,
+    "gracePeriodSeconds": 5,
+    "basePoints": 1000,
+    "speedBonusMax": 200,
+    "jokerMode": "PreSelect",
+    "jokerCount": 2,
+    "autoStartTimer": false
+  },
+  "bonusTasks": [],
+  "rounds": [
+    {
+      "roundNumber": 1,
+      "title": "V\u0161eobecn\u00FD p\u0159ehled",
+      "description": "12 ot\u00E1zek na rozeh\u0159\u00E1t\u00ED ze sv\u011Bta, d\u011Bjin i b\u011B\u017En\u00E9ho \u017Eivota.",
+      "isFinal": false,
+      "pointMultiplier": 1,
+      "questions": [
+        {
+          "id": "r1-q1",
+          "type": "MultipleChoice",
+          "text": "Kter\u00FD film z\u00EDskal Oscara za nejlep\u0161\u00ED film za rok 2023?",
+          "options": [
+            "Barbie",
+            "Oppenheimer",
+            "Chud\u00E1\u010Dci",
+            "Zabij\u00E1ci rozkvetl\u00E9ho m\u011Bs\u00EDce"
+          ],
+          "correctAnswer": "Oppenheimer",
+          "hostNote": "Re\u017Eie Christopher Nolan, celkem 7 Oscar\u016F.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r1-q2",
+          "type": "MultipleChoice",
+          "text": "Kter\u00E9 m\u011Bsto je hlavn\u00EDm m\u011Bstem Austr\u00E1lie?",
+          "options": [
+            "Sydney",
+            "Melbourne",
+            "Canberra",
+            "Brisbane"
+          ],
+          "correctAnswer": "Canberra",
+          "hostNote": "Vznikla jako kompromis mezi rivaly Sydney a Melbourne v roce 1913.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r1-q3",
+          "type": "TextInput",
+          "text": "Jak se jmenuje nejvy\u0161\u0161\u00ED hora Afriky?",
+          "correctAnswer": "Kilimand\u017E\u00E1ro",
+          "acceptedAnswers": [
+            "Kilimand\u017E\u00E1ro, Kilimanjaro, Uhuru"
+          ],
+          "hostNote": "Le\u017E\u00ED v Tanzanii a m\u011B\u0159\u00ED 5 895 m n. m. Nejvy\u0161\u0161\u00ED bod se jmenuje Uhuru.",
+          "timeLimitSeconds": 30
+        },
+        {
+          "id": "r1-q4",
+          "type": "MultipleChoice",
+          "text": "Kolik strun m\u00E1 standardn\u00ED koncertn\u00ED kytara?",
+          "options": [
+            "4",
+            "5",
+            "6",
+            "7"
+          ],
+          "correctAnswer": "6",
+          "hostNote": "Standardn\u00ED lad\u011Bn\u00ED E-A-D-G-H-E.",
+          "timeLimitSeconds": 20
+        },
+        {
+          "id": "r1-q5",
+          "type": "TextInput",
+          "text": "Kter\u00FD \u0159eck\u00FD b\u016Fh vl\u00E1dl mo\u0159\u00EDm a jeho symbolem je trojzubec?",
+          "correctAnswer": "Poseid\u00F3n",
+          "acceptedAnswers": [
+            "Poseid\u00F3n",
+            "Poseidon"
+          ],
+          "hostNote": "\u0158\u00EDmsk\u00FD prot\u011Bj\u0161ek je Neptun \u2013 pokud n\u011Bkdo nap\u00ED\u0161e Neptun, je to \u0159\u00EDmsk\u00FD b\u016Fh (zva\u017Ete 0 nebo \u00BD bodu).",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r1-q6",
+          "type": "Ordering",
+          "text": "Se\u0159a\u010Fte tyto historick\u00E9 ud\u00E1losti chronologicky od NEJSTAR\u0160\u00CD po NEJNOV\u011AJ\u0160\u00CD:",
+          "options": [
+            "Zalo\u017Een\u00ED Univerzity Karlovy",
+            "Objeven\u00ED Ameriky Kry\u0161tofem Kolumbem",
+            "Velk\u00E1 francouzsk\u00E1 revoluce",
+            "P\u0159ist\u00E1n\u00ED Apolla 11 na M\u011Bs\u00EDci"
+          ],
+          "correctAnswer": "UK (1348) \u2192 Amerika (1492) \u2192 Francouzsk\u00E1 revoluce (1789) \u2192 Apollo 11 (1969)",
+          "correctOrder": [
+            "Zalo\u017Een\u00ED Univerzity Karlovy",
+            "Objeven\u00ED Ameriky Kry\u0161tofem Kolumbem",
+            "Velk\u00E1 francouzsk\u00E1 revoluce",
+            "P\u0159ist\u00E1n\u00ED Apolla 11 na M\u011Bs\u00EDci"
+          ],
+          "hostNote": "1348, 1492, 1789, 1969.",
+          "timeLimitSeconds": 35
+        },
+        {
+          "id": "r1-q7",
+          "type": "MultipleChoice",
+          "text": "Kter\u00E1 z t\u011Bchto krevn\u00EDch skupin je pova\u017Eov\u00E1na za univerz\u00E1ln\u00EDho d\u00E1rce \u010Derven\u00FDch krvinek?",
+          "options": [
+            "AB\u002B",
+            "0-",
+            "A\u002B",
+            "B-"
+          ],
+          "correctAnswer": "0-",
+          "hostNote": "Erytrocyty 0 Rh negativn\u00ED nenesou antigeny A, B ani RhD.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r1-q8",
+          "type": "TextInput",
+          "text": "Jak\u00E1 m\u011Bna se ofici\u00E1ln\u011B pou\u017E\u00EDv\u00E1 v Japonsku?",
+          "correctAnswer": "Japonsk\u00FD jen (JPY)",
+          "acceptedAnswers": [
+            "Jen",
+            "Japonsk\u00FD jen",
+            "Yen",
+            "JPY"
+          ],
+          "hostNote": "Symbol \u00A5.",
+          "timeLimitSeconds": 20
+        },
+        {
+          "id": "r1-q9",
+          "type": "MultipleChoice",
+          "text": "Kter\u00FD mal\u00ED\u0159 vytvo\u0159il slavn\u00FD obraz \u201EHv\u011Bzdn\u00E1 noc\u201C (1889)?",
+          "options": [
+            "Claude Monet",
+            "Pablo Picasso",
+            "Vincent van Gogh",
+            "Salvador Dal\u00ED"
+          ],
+          "correctAnswer": "Vincent van Gogh",
+          "hostNote": "Namaloval jej z okna l\u00E9\u010Debny v Saint-R\u00E9my-de-Provence.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r1-q10",
+          "type": "TextInput",
+          "text": "Jak se naz\u00FDv\u00E1 hlavn\u00ED surovina (plodina), ze kter\u00E9 se tradi\u010Dn\u011B va\u0159\u00ED japonsk\u00E9 sak\u00E9?",
+          "correctAnswer": "R\u00FD\u017Ee",
+          "acceptedAnswers": [
+            "R\u00FD\u017Ee",
+            "Ryze"
+          ],
+          "hostNote": "Technologicky m\u00E1 sak\u00E9 bl\u00ED\u017E k pivu ne\u017E k v\u00EDnu \u2013 vznik\u00E1 kva\u0161en\u00EDm zcukernat\u011Bl\u00E9ho \u0161krobu.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r1-q11",
+          "type": "MultipleChoice",
+          "text": "Kolik hr\u00E1\u010D\u016F jednoho t\u00FDmu je p\u0159i standardn\u00EDm z\u00E1pase volejbalu sou\u010Dasn\u011B na h\u0159i\u0161ti?",
+          "options": [
+            "5",
+            "6",
+            "7",
+            "8"
+          ],
+          "correctAnswer": "6",
+          "hostNote": "V pl\u00E1\u017Eov\u00E9m volejbalu 2, v klasick\u00E9m \u0161estkov\u00E9m 6.",
+          "timeLimitSeconds": 20
+        },
+        {
+          "id": "r1-q12",
+          "type": "TextInput",
+          "text": "Kter\u00FD st\u00E1t m\u00E1 na sv\u00E9 vlajce uprost\u0159ed \u010Derven\u00FD javorov\u00FD list?",
+          "correctAnswer": "Kanada",
+          "acceptedAnswers": [
+            "Kanada",
+            "Canada"
+          ],
+          "hostNote": "Sou\u010Dasn\u00E1 podoba vlajky byla p\u0159ijata v roce 1965.",
+          "timeLimitSeconds": 20
+        }
+      ]
+    },
+    {
+      "roundNumber": 2,
+      "title": "Film, seri\u00E1ly a popkultura",
+      "description": "12 ot\u00E1zek ze st\u0159\u00EDbrn\u00E9ho pl\u00E1tna, \u010Desk\u00FDch klasik i sv\u011Btov\u00FDch seri\u00E1l\u016F.",
+      "isFinal": false,
+      "pointMultiplier": 1,
+      "questions": [
+        {
+          "id": "r2-q1",
+          "type": "MultipleChoice",
+          "text": "Kter\u00FD \u010Desk\u00FD film re\u017Eis\u00E9ra Jana Sv\u011Br\u00E1ka z\u00EDskal v roce 1997 Oscara za nejlep\u0161\u00ED cizojazy\u010Dn\u00FD film?",
+          "options": [
+            "Obecn\u00E1 \u0161kola",
+            "Kolja",
+            "Tmavomodr\u00FD sv\u011Bt",
+            "Vratn\u00E9 lahve"
+          ],
+          "correctAnswer": "Kolja",
+          "hostNote": "Hlavn\u00ED role Zden\u011Bk Sv\u011Br\u00E1k a Andrej Chalimon.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r2-q2",
+          "type": "TextInput",
+          "text": "Jak se jmenuje smy\u0161len\u00E9 m\u011Bsto, ve kter\u00E9m \u017Eije rodina Simpsonov\u00FDch?",
+          "correctAnswer": "Springfield",
+          "acceptedAnswers": [
+            "Springfield"
+          ],
+          "hostNote": "Sousedn\u00ED rivalsk\u00E9 m\u011Bsto je Shelbyville.",
+          "timeLimitSeconds": 20
+        },
+        {
+          "id": "r2-q3",
+          "type": "MultipleChoice",
+          "text": "Kdo ztv\u00E1rnil ikonickou roli kapit\u00E1na Jacka Sparrowa v s\u00E9rii Pir\u00E1ti z Karibiku?",
+          "options": [
+            "Orlando Bloom",
+            "Johnny Depp",
+            "Geoffrey Rush",
+            "Javier Bardem"
+          ],
+          "correctAnswer": "Johnny Depp",
+          "hostNote": "Projev Jacka Sparrowa pr\u00FD inspiroval kytarista Rolling Stones Keith Richards.",
+          "timeLimitSeconds": 20
+        },
+        {
+          "id": "r2-q4",
+          "type": "TextInput",
+          "text": "Jak\u00E9 je p\u0159\u00EDjmen\u00ED hlavn\u00EDho hrdiny \u010Desk\u00E9ho filmu Pel\u00ED\u0161ky, kter\u00E9ho hraje Ji\u0159\u00ED Kodet (otce Jind\u0159i\u0161ky)?",
+          "correctAnswer": "Kraus (Jind\u0159ich Kraus)",
+          "acceptedAnswers": [
+            "Kraus",
+            "Krausovi"
+          ],
+          "hostNote": "\u201EProlet\u00E1\u0159i v\u0161ech zem\u00ED, vyli\u017Ete si prdel!\u201C Druh\u00E1 rodina v dom\u011B jsou \u0160ebkovi.",
+          "timeLimitSeconds": 30
+        },
+        {
+          "id": "r2-q5",
+          "type": "MultipleChoice",
+          "text": "V jak\u00E9m roce m\u011Bl premi\u00E9ru prvn\u00ED d\u00EDl filmov\u00E9 trilogie P\u00E1n prsten\u016F: Spole\u010Denstvo Prstenu?",
+          "options": [
+            "1999",
+            "2001",
+            "2003",
+            "2005"
+          ],
+          "correctAnswer": "2001",
+          "hostNote": "Dv\u011B v\u011B\u017Ee 2002, N\u00E1vrat kr\u00E1le 2003 (11 Oscar\u016F).",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r2-q6",
+          "type": "Ordering",
+          "text": "Se\u0159a\u010Fte tyto slavn\u00E9 filmy re\u017Eis\u00E9ra Quentina Tarantina podle roku premi\u00E9ry od NEJSTAR\u0160\u00CDHO po NEJNOV\u011AJ\u0160\u00CD:",
+          "options": [
+            "Pulp Fiction",
+            "Kill Bill",
+            "Hanebn\u00FD pancharti",
+            "Tenkr\u00E1t v Hollywoodu"
+          ],
+          "correctAnswer": "Pulp Fiction (1994) \u2192 Kill Bill (2003) \u2192 Hanebn\u00FD pancharti (2009) \u2192 Tenkr\u00E1t v Hollywoodu (2019)",
+          "correctOrder": [
+            "Pulp Fiction",
+            "Kill Bill",
+            "Hanebn\u00FD pancharti",
+            "Tenkr\u00E1t v Hollywoodu"
+          ],
+          "hostNote": "1994, 2003, 2009, 2019.",
+          "timeLimitSeconds": 35
+        },
+        {
+          "id": "r2-q7",
+          "type": "TextInput",
+          "text": "Jak se jmenuje kav\u00E1rna v New Yorku, kde se sch\u00E1z\u00ED \u0161estice kamar\u00E1d\u016F v seri\u00E1lu P\u0159\u00E1tel\u00E9 (Friends)?",
+          "correctAnswer": "Central Perk",
+          "acceptedAnswers": [
+            "Central Perk"
+          ],
+          "hostNote": "Obsluhoval tam Gunther zamilovan\u00FD do Rachel.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r2-q8",
+          "type": "MultipleChoice",
+          "text": "Ve kter\u00E9 koleji Bradavic byl za\u0159azen Harry Potter?",
+          "options": [
+            "Zmijozel",
+            "Mrzimor",
+            "Nebelv\u00EDr",
+            "Havrasp\u00E1r"
+          ],
+          "correctAnswer": "Nebelv\u00EDr",
+          "hostNote": "Moudr\u00FD klobouk zva\u017Eoval i Zmijozel, ale Harry si p\u0159\u00E1l Nebelv\u00EDr.",
+          "timeLimitSeconds": 20
+        },
+        {
+          "id": "r2-q9",
+          "type": "TextInput",
+          "text": "Jak se jmenuje chemik a u\u010Ditel v seri\u00E1lu Pern\u00EDkov\u00FD t\u00E1ta (Breaking Bad), kter\u00FD p\u0159ijme p\u0159ezd\u00EDvku Heisenberg?",
+          "correctAnswer": "Walter White",
+          "acceptedAnswers": [
+            "Walter White",
+            "White"
+          ],
+          "hostNote": "Hr\u00E1l ho Bryan Cranston.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r2-q10",
+          "type": "MultipleChoice",
+          "text": "Kdo slo\u017Eil slavnou filmovou hudbu k film\u016Fm Star Wars, Jursk\u00FD park a Indiana Jones?",
+          "options": [
+            "Hans Zimmer",
+            "Ennio Morricone",
+            "John Williams",
+            "Howard Shore"
+          ],
+          "correctAnswer": "John Williams",
+          "hostNote": "Dr\u017Eitel 5 Oscar\u016F a v\u00EDce ne\u017E 50 nominac\u00ED!",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r2-q11",
+          "type": "TextInput",
+          "text": "Z jak\u00E9ho \u010Desk\u00E9ho kultovn\u00EDho filmu poch\u00E1z\u00ED hl\u00E1\u0161ka \u201EHlin\u00EDk se odst\u011Bhoval do Humpolce\u201C?",
+          "correctAnswer": "Mare\u010Dku, podejte mi pero! (1976)",
+          "acceptedAnswers": [
+            "Mare\u010Dku, podejte mi pero",
+            "Marecku podejte mi pero",
+            "Mare\u010Dku podejte mi pero!"
+          ],
+          "hostNote": "Re\u017Eie Old\u0159ich Lipsk\u00FD, sc\u00E9n\u00E1\u0159 Zden\u011Bk Sv\u011Br\u00E1k a Ladislav Smoljak.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r2-q12",
+          "type": "MultipleChoice",
+          "text": "Kter\u00FD animovan\u00FD film studia Pixar sleduje dobrodru\u017Estv\u00ED star\u00E9ho p\u00E1na Carla, kter\u00FD p\u0159iv\u00E1\u017Ee k domu tis\u00EDce bal\u00F3nk\u016F?",
+          "options": [
+            "V hlav\u011B",
+            "Vzh\u016Fru do oblak",
+            "Coco",
+            "Ratatouille"
+          ],
+          "correctAnswer": "Vzh\u016Fru do oblak",
+          "hostNote": "Origin\u00E1ln\u00ED n\u00E1zev Up (2009), re\u017Eie Pete Docter.",
+          "timeLimitSeconds": 20
+        }
+      ]
+    },
+    {
+      "roundNumber": 3,
+      "title": "Hudba a zvuky",
+      "description": "12 hudebn\u00EDch ot\u00E1zek v\u010Detn\u011B lok\u00E1ln\u00EDch poslechov\u00FDch uk\u00E1zek.",
+      "isFinal": false,
+      "pointMultiplier": 1,
+      "questions": [
+        {
+          "id": "r3-q1",
+          "type": "TextInput",
+          "text": "Poznejte klasickou melodii v uk\u00E1zce (skladba nebo autor):",
+          "correctAnswer": "Ludwig van Beethoven \u2013 \u00D3da na radost",
+          "acceptedAnswers": [
+            "\u00D3da na radost",
+            "Oda na radost",
+            "Beethoven",
+            "Ludwig van Beethoven",
+            "9. symfonie"
+          ],
+          "hostNote": "Lok\u00E1ln\u00ED offline audio uk\u00E1zka.",
+          "timeLimitSeconds": 35,
+          "media": {
+            "type": "audio",
+            "src": "media/ode-to-joy.wav",
+            "startSeconds": 0,
+            "endSeconds": 10,
+            "playbackMode": "duringQuestion",
+            "transcript": "Melodie \u00D3dy na radost od Ludwiga van Beethovena."
+          }
+        },
+        {
+          "id": "r3-q2",
+          "type": "TextInput",
+          "text": "Kter\u00FD \u010Desk\u00FD skladatel slo\u017Eil cyklus symfonick\u00FDch b\u00E1sn\u00ED M\u00E1 vlast, z n\u011Bho\u017E poch\u00E1z\u00ED tato melodie?",
+          "correctAnswer": "Bed\u0159ich Smetana (Vltava)",
+          "acceptedAnswers": [
+            "Bed\u0159ich Smetana",
+            "Smetana",
+            "Vltava"
+          ],
+          "hostNote": "Poznaj\u00ED Vltavu? Uzn\u00E1v\u00E1me Smetanu i n\u00E1zev Vltava (zva\u017Ete p\u0159\u00EDsn\u011B jen autora dle zn\u011Bn\u00ED).",
+          "timeLimitSeconds": 35,
+          "media": {
+            "type": "audio",
+            "src": "media/vltava-theme.wav",
+            "startSeconds": 0,
+            "endSeconds": 11,
+            "playbackMode": "duringQuestion",
+            "transcript": "Hlavn\u00ED t\u00E9ma symfonick\u00E9 b\u00E1sn\u011B Vltava od Bed\u0159icha Smetany v e moll."
+          }
+        },
+        {
+          "id": "r3-q3",
+          "type": "MultipleChoice",
+          "text": "Kdo byl frontmanem britsk\u00E9 rockov\u00E9 skupiny Queen?",
+          "options": [
+            "David Bowie",
+            "Freddie Mercury",
+            "Mick Jagger",
+            "Robert Plant"
+          ],
+          "correctAnswer": "Freddie Mercury",
+          "hostNote": "Rodn\u00FDm jm\u00E9nem Farrokh Bulsara, narozen na Zanzibaru.",
+          "timeLimitSeconds": 20
+        },
+        {
+          "id": "r3-q4",
+          "type": "TextInput",
+          "text": "Jak se jmenuje zp\u011Bv\u00E1k p\u0159ezd\u00EDvan\u00FD \u201EKr\u00E1l popu\u201C, autor alba Thriller?",
+          "correctAnswer": "Michael Jackson",
+          "acceptedAnswers": [
+            "Michael Jackson",
+            "Jackson"
+          ],
+          "hostNote": "Thriller (1982) je nejprod\u00E1van\u011Bj\u0161\u00EDm albem hudebn\u00ED historie.",
+          "timeLimitSeconds": 20
+        },
+        {
+          "id": "r3-q5",
+          "type": "MultipleChoice",
+          "text": "Kter\u00E1 \u0161v\u00E9dsk\u00E1 skupina vyhr\u00E1la Eurovizi v roce 1974 s p\u00EDsn\u00ED Waterloo?",
+          "options": [
+            "Roxette",
+            "ABBA",
+            "Ace of Base",
+            "Europe"
+          ],
+          "correctAnswer": "ABBA",
+          "hostNote": "Sout\u011B\u017E se konala v britsk\u00E9m Brightonu.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r3-q6",
+          "type": "TextInput",
+          "text": "Poznejte slavnou klav\u00EDrn\u00ED miniaturu v uk\u00E1zce (n\u00E1zev skladby):",
+          "correctAnswer": "Pro Eli\u0161ku (F\u00FCr Elise \u2013 L. van Beethoven)",
+          "acceptedAnswers": [
+            "Pro Eli\u0161ku",
+            "Pro Elisku",
+            "F\u00FCr Elise",
+            "Fur Elise",
+            "Beethoven"
+          ],
+          "hostNote": "Skladba WoO 59 z roku 1810.",
+          "timeLimitSeconds": 35,
+          "media": {
+            "type": "audio",
+            "src": "media/fur-elise.wav",
+            "startSeconds": 0,
+            "endSeconds": 9,
+            "playbackMode": "duringQuestion",
+            "transcript": "Zn\u00E1m\u00FD klav\u00EDrn\u00ED motiv E-D#-E-D#-E-H-D-C-A skladby Pro Eli\u0161ku."
+          }
+        },
+        {
+          "id": "r3-q7",
+          "type": "MultipleChoice",
+          "text": "Ze kter\u00E9ho m\u011Bsta poch\u00E1zela slavn\u00E1 kapela The Beatles?",
+          "options": [
+            "Lond\u00FDn",
+            "Manchester",
+            "Liverpool",
+            "Birmingham"
+          ],
+          "correctAnswer": "Liverpool",
+          "hostNote": "Za\u010D\u00EDnali v legend\u00E1rn\u00EDm klubu The Cavern Club.",
+          "timeLimitSeconds": 20
+        },
+        {
+          "id": "r3-q8",
+          "type": "TextInput",
+          "text": "Kter\u00E1 \u010Desk\u00E1 rockov\u00E1 kapela stoj\u00ED za hity \u201EPohoda\u201C, \u201EBurlaci\u201C a \u201EMal\u00E1 d\u00E1ma\u201C?",
+          "correctAnswer": "Kab\u00E1t",
+          "acceptedAnswers": [
+            "Kab\u00E1t",
+            "Kabat"
+          ],
+          "hostNote": "Teplick\u00E1 kapela v nezm\u011Bn\u011Bn\u00E9 sestav\u011B od roku 1989.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r3-q9",
+          "type": "Ordering",
+          "text": "Se\u0159a\u010Fte tato hudebn\u00ED m\u00E9dia chronologicky podle toho, kdy se masov\u011B roz\u0161\u00ED\u0159ila (od NEJSTAR\u0160\u00CDHO po NEJNOV\u011AJ\u0160\u00CD):",
+          "options": [
+            "Gramofonov\u00E1 LP deska",
+            "Magnetofonov\u00E1 kazeta",
+            "Kompaktn\u00ED disk (CD)",
+            "Streamovac\u00ED slu\u017Eba Spotify"
+          ],
+          "correctAnswer": "LP (1948) \u2192 Kazeta (1963) \u2192 CD (1982) \u2192 Spotify (2008)",
+          "correctOrder": [
+            "Gramofonov\u00E1 LP deska",
+            "Magnetofonov\u00E1 kazeta",
+            "Kompaktn\u00ED disk (CD)",
+            "Streamovac\u00ED slu\u017Eba Spotify"
+          ],
+          "hostNote": "Vinyl LP 1948, Philips kazeta 1963, CD 1982, Spotify start 2008.",
+          "timeLimitSeconds": 35
+        },
+        {
+          "id": "r3-q10",
+          "type": "MultipleChoice",
+          "text": "Kter\u00FD \u010Desk\u00FD p\u00EDsni\u010Dk\u00E1\u0159 napsal p\u00EDse\u0148 \u201EBrat\u0159\u00ED\u010Dku, zav\u00EDrej vr\u00E1tka\u201C?",
+          "options": [
+            "Jarom\u00EDr Nohavica",
+            "Karel Kryl",
+            "Karel Pl\u00EDhal",
+            "Wabi Dan\u011Bk"
+          ],
+          "correctAnswer": "Karel Kryl",
+          "hostNote": "Naps\u00E1na bezprost\u0159edn\u011B po srpnov\u00E9 invazi v roce 1968.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r3-q11",
+          "type": "TextInput",
+          "text": "Kolik \u010Dern\u00FDch a b\u00EDl\u00FDch kl\u00E1ves dohromady m\u00E1 standardn\u00ED koncertn\u00ED klav\u00EDr?",
+          "correctAnswer": "88 kl\u00E1ves (52 b\u00EDl\u00FDch a 36 \u010Dern\u00FDch)",
+          "acceptedAnswers": [
+            "88"
+          ],
+          "hostNote": "Rozsah 7 a \u010Dtvrt okt\u00E1vy (A0 a\u017E C8).",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r3-q12",
+          "type": "MultipleChoice",
+          "text": "Kter\u00FD sv\u011Btov\u00FD hudebn\u00ED festival se ka\u017Edoro\u010Dn\u011B kon\u00E1 v Ostrav\u011B v are\u00E1lu Doln\u00EDch V\u00EDtkovic?",
+          "options": [
+            "Rock for People",
+            "Colours of Ostrava",
+            "Metronome Prague",
+            "Masters of Rock"
+          ],
+          "correctAnswer": "Colours of Ostrava",
+          "hostNote": "Po odhalen\u00ED zazn\u00ED fanf\u00E1ra na z\u00E1v\u011Br hudebn\u00EDho kola.",
+          "timeLimitSeconds": 20,
+          "media": {
+            "type": "audio",
+            "src": "media/fanfare-reveal.wav",
+            "startSeconds": 0,
+            "endSeconds": 3,
+            "playbackMode": "onReveal",
+            "transcript": "Fanf\u00E1ra na z\u00E1v\u011Br hudebn\u00EDho kola."
+          }
+        }
+      ]
+    },
+    {
+      "roundNumber": 4,
+      "title": "\u010Cesko, zem\u011Bpis a p\u0159\u00EDroda",
+      "description": "12 ot\u00E1zek o na\u0161\u00ED republice, sv\u011Btov\u00FDch zaj\u00EDmavostech a p\u0159\u00EDrodn\u00EDch rekordech.",
+      "isFinal": false,
+      "pointMultiplier": 1,
+      "questions": [
+        {
+          "id": "r4-q1",
+          "type": "TextInput",
+          "text": "Kterou slavnou \u010Deskou horu s vys\u00EDla\u010Dem vid\u00EDte na obr\u00E1zku?",
+          "correctAnswer": "Je\u0161t\u011Bd",
+          "acceptedAnswers": [
+            "Je\u0161t\u011Bd",
+            "Jested"
+          ],
+          "hostNote": "Architekt Karel Hub\u00E1\u010Dek, Liberec.",
+          "timeLimitSeconds": 25,
+          "media": {
+            "type": "image",
+            "src": "media/jested-silhouette.svg",
+            "playbackMode": "duringQuestion",
+            "altText": "Silueta hory Je\u0161t\u011Bd s charakteristick\u00FDm hyperboloidn\u00EDm vys\u00EDla\u010Dem."
+          }
+        },
+        {
+          "id": "r4-q2",
+          "type": "MultipleChoice",
+          "text": "Kter\u00E1 \u0159eka je nejdel\u0161\u00ED na \u00FAzem\u00ED \u010Cesk\u00E9 republiky?",
+          "options": [
+            "Labe",
+            "Vltava",
+            "Morava",
+            "Oh\u0159e"
+          ],
+          "correctAnswer": "Vltava",
+          "hostNote": "Vltava m\u011B\u0159\u00ED 430 km (cel\u00E1 v \u010CR), Labe m\u00E1 na \u00FAzem\u00ED \u010CR cca 370 km.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r4-q3",
+          "type": "TextInput",
+          "text": "Kolik samospr\u00E1vn\u00FDch kraj\u016F m\u00E1 \u010Cesk\u00E1 republika (v\u010Detn\u011B Hlavn\u00EDho m\u011Bsta Prahy)?",
+          "correctAnswer": "14",
+          "acceptedAnswers": [
+            "14"
+          ],
+          "hostNote": "13 kraj\u016F \u002B Hlavn\u00ED m\u011Bsto Praha, z\u0159\u00EDzeny od roku 2000.",
+          "timeLimitSeconds": 20
+        },
+        {
+          "id": "r4-q4",
+          "type": "MultipleChoice",
+          "text": "Kter\u00FD z \u010Desk\u00FDch n\u00E1rodn\u00EDch park\u016F je rozlohou nejv\u011Bt\u0161\u00ED?",
+          "options": [
+            "Krkono\u0161sk\u00FD n\u00E1rodn\u00ED park",
+            "N\u00E1rodn\u00ED park \u0160umava",
+            "N\u00E1rodn\u00ED park Podyj\u00ED",
+            "\u010Cesk\u00E9 \u0160v\u00FDcarsko"
+          ],
+          "correctAnswer": "N\u00E1rodn\u00ED park \u0160umava",
+          "hostNote": "\u0160umava m\u00E1 cca 680 km\u00B2, KRNAP 363 km\u00B2.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r4-q5",
+          "type": "TextInput",
+          "text": "Jak se jmenuje nejhlub\u0161\u00ED zatopen\u00E1 propast sv\u011Bta, kter\u00E1 se nach\u00E1z\u00ED v \u010Cesk\u00E9 republice u Teplic nad Be\u010Dvou?",
+          "correctAnswer": "Hranick\u00E1 propast",
+          "acceptedAnswers": [
+            "Hranick\u00E1 propast",
+            "Hranicka propast",
+            "Hranick\u00E1"
+          ],
+          "hostNote": "Nam\u011B\u0159en\u00E1 hloubka pod vodou p\u0159es 404 metr\u016F, dno st\u00E1le nebylo dosa\u017Eeno!",
+          "timeLimitSeconds": 30
+        },
+        {
+          "id": "r4-q6",
+          "type": "Ordering",
+          "text": "Se\u0159a\u010Fte tato sv\u011Btov\u00E1 poho\u0159\u00ED podle nadmo\u0159sk\u00E9 v\u00FD\u0161ky jejich nejvy\u0161\u0161\u00EDho vrcholu od NEJVY\u0160\u0160\u00CDHO po NEJNI\u017D\u0160\u00CD:",
+          "options": [
+            "Him\u00E1laj",
+            "Andy",
+            "Alpy",
+            "Krkono\u0161e"
+          ],
+          "correctAnswer": "Him\u00E1laj (8 848 m) \u2192 Andy (6 961 m) \u2192 Alpy (4 808 m) \u2192 Krkono\u0161e (1 603 m)",
+          "correctOrder": [
+            "Him\u00E1laj",
+            "Andy",
+            "Alpy",
+            "Krkono\u0161e"
+          ],
+          "hostNote": "Mount Everest, Aconcagua, Mont Blanc, Sn\u011B\u017Eka.",
+          "timeLimitSeconds": 35
+        },
+        {
+          "id": "r4-q7",
+          "type": "MultipleChoice",
+          "text": "Kter\u00FD savec je nejrychlej\u0161\u00EDm suchozemsk\u00FDm zv\u00ED\u0159etem planety?",
+          "options": [
+            "Lev",
+            "Gepard",
+            "Vidloroh",
+            "Puma"
+          ],
+          "correctAnswer": "Gepard",
+          "hostNote": "Kr\u00E1tkodob\u011B dok\u00E1\u017Ee vyvinout rychlost p\u0159es 100 km/h.",
+          "timeLimitSeconds": 20
+        },
+        {
+          "id": "r4-q8",
+          "type": "TextInput",
+          "text": "Kter\u00E9 dva st\u00E1ty maj\u00ED spole\u010Dnou nejdel\u0161\u00ED pozemn\u00ED hranici na sv\u011Bt\u011B?",
+          "correctAnswer": "Kanada a USA (8 891 km)",
+          "acceptedAnswers": [
+            "USA a Kanada",
+            "Kanada a USA",
+            "Spojen\u00E9 st\u00E1ty a Kanada",
+            "Kanada a Spojen\u00E9 st\u00E1ty"
+          ],
+          "hostNote": "V\u010Detn\u011B hranice s Alja\u0161kou.",
+          "timeLimitSeconds": 30
+        },
+        {
+          "id": "r4-q9",
+          "type": "MultipleChoice",
+          "text": "Kter\u00E9 m\u011Bsto v \u010CR proslulo v\u00FDrobou pern\u00EDku a dostihov\u00FDm z\u00E1vodem Velk\u00E1 steeplechase?",
+          "options": [
+            "Hradec Kr\u00E1lov\u00E9",
+            "Pardubice",
+            "Olomouc",
+            "Jihlava"
+          ],
+          "correctAnswer": "Pardubice",
+          "hostNote": "Velk\u00E1 pardubick\u00E1 se b\u011B\u017E\u00ED u\u017E od roku 1874.",
+          "timeLimitSeconds": 20
+        },
+        {
+          "id": "r4-q10",
+          "type": "TextInput",
+          "text": "Jak se naz\u00FDv\u00E1 nejv\u011Bt\u0161\u00ED ostrov na sv\u011Bt\u011B (nepo\u010D\u00EDt\u00E1me-li kontinent Austr\u00E1lii)?",
+          "correctAnswer": "Gr\u00F3nsko",
+          "acceptedAnswers": [
+            "Gr\u00F3nsko",
+            "Gronsko",
+            "Greenland"
+          ],
+          "hostNote": "Rozloha 2,16 milionu km\u00B2, autonomn\u00ED sou\u010D\u00E1st D\u00E1nsk\u00E9ho kr\u00E1lovstv\u00ED.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r4-q11",
+          "type": "MultipleChoice",
+          "text": "Kolik srdc\u00ED m\u00E1 chobotnice?",
+          "options": [
+            "1",
+            "2",
+            "3",
+            "4"
+          ],
+          "correctAnswer": "3",
+          "hostNote": "Dv\u011B \u017Eabern\u00ED srdce pumpuj\u00ED krev do \u017Eaber a t\u0159et\u00ED syst\u00E9mov\u00E9 do zbytku t\u011Bla.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r4-q12",
+          "type": "TextInput",
+          "text": "Kter\u00FD pam\u00E1tn\u00EDk zapsan\u00FD v UNESCO je zobrazen na t\u00E9to minimalistick\u00E9 ilustraci (m\u011Bsto v ji\u017En\u00EDch \u010Cech\u00E1ch)?",
+          "correctAnswer": "\u010Cesk\u00FD Krumlov (Z\u00E1meck\u00E1 v\u011B\u017E)",
+          "acceptedAnswers": [
+            "\u010Cesk\u00FD Krumlov",
+            "Cesky Krumlov",
+            "Krumlov"
+          ],
+          "hostNote": "Typick\u00FD meandr Vltavy a renesan\u010Dn\u00ED z\u00E1meck\u00E1 v\u011B\u017E.",
+          "timeLimitSeconds": 30,
+          "media": {
+            "type": "image",
+            "src": "media/krumlov-tower.svg",
+            "playbackMode": "duringQuestion",
+            "altText": "Stylizovan\u00E1 v\u011B\u017E z\u00E1mku nad meandrem \u0159eky v ji\u017En\u00EDch \u010Cech\u00E1ch."
+          }
+        }
+      ]
+    },
+    {
+      "roundNumber": 5,
+      "title": "Sport, v\u011Bda a technologie",
+      "description": "12 ot\u00E1zek pro fanou\u0161ky sportu, p\u0159\u00EDrodn\u00EDch v\u011Bd a modern\u00EDch technologi\u00ED.",
+      "isFinal": false,
+      "pointMultiplier": 1,
+      "questions": [
+        {
+          "id": "r5-q1",
+          "type": "MultipleChoice",
+          "text": "V jak\u00E9m roce vyhr\u00E1li \u010De\u0161t\u00ED hokejist\u00E9 legend\u00E1rn\u00ED olympijsk\u00FD turnaj v japonsk\u00E9m Naganu?",
+          "options": [
+            "1994",
+            "1998",
+            "2002",
+            "2006"
+          ],
+          "correctAnswer": "1998",
+          "hostNote": "Fin\u00E1le \u010Cesko \u2013 Rusko 1:0, v\u00EDt\u011Bzn\u00FD g\u00F3l Petr Svoboda!",
+          "timeLimitSeconds": 20
+        },
+        {
+          "id": "r5-q2",
+          "type": "TextInput",
+          "text": "Jak\u00E9 je chemick\u00E9 ozna\u010Den\u00ED pro prvek drasl\u00EDk?",
+          "correctAnswer": "K (Kalium)",
+          "acceptedAnswers": [
+            "K"
+          ],
+          "hostNote": "Latinsky Kalium, protonov\u00E9 \u010D\u00EDslo 19.",
+          "timeLimitSeconds": 20
+        },
+        {
+          "id": "r5-q3",
+          "type": "MultipleChoice",
+          "text": "Co znamen\u00E1 zkratka HTTP ve webov\u00FDch adres\u00E1ch?",
+          "options": [
+            "HyperText Transfer Protocol",
+            "High Transmission Text Program",
+            "Host Terminal Transport Path",
+            "Hyperlink Technical Transfer Process"
+          ],
+          "correctAnswer": "HyperText Transfer Protocol",
+          "hostNote": "Z\u00E1kladn\u00ED aplika\u010Dn\u00ED protokol World Wide Webu (Tim Berners-Lee, 1989\u20131991).",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r5-q4",
+          "type": "TextInput",
+          "text": "Kter\u00E1 \u010Desk\u00E1 tenistka vyhr\u00E1la v roce 2023 Wimbledon a o rok pozd\u011Bji ji napodobila Barbora Krej\u010D\u00EDkov\u00E1?",
+          "correctAnswer": "Mark\u00E9ta Vondrou\u0161ov\u00E1",
+          "acceptedAnswers": [
+            "Mark\u00E9ta Vondrou\u0161ov\u00E1",
+            "Vondrou\u0161ov\u00E1",
+            "Vondrousova"
+          ],
+          "hostNote": "Prvn\u00ED nenasazen\u00E1 v\u00EDt\u011Bzka Wimbledonu v otev\u0159en\u00E9 \u00E9\u0159e!",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r5-q5",
+          "type": "MultipleChoice",
+          "text": "Kter\u00FD plyn tvo\u0159\u00ED nejv\u011Bt\u0161\u00ED \u010D\u00E1st (p\u0159ibli\u017En\u011B 78 %) zemsk\u00E9 atmosf\u00E9ry?",
+          "options": [
+            "Kysl\u00EDk",
+            "Dus\u00EDk",
+            "Oxid uhli\u010Dit\u00FD",
+            "Argon"
+          ],
+          "correctAnswer": "Dus\u00EDk",
+          "hostNote": "Dus\u00EDk ~78 %, kysl\u00EDk ~21 %, argon ~0,93 %, CO2 ~0,04 %.",
+          "timeLimitSeconds": 20
+        },
+        {
+          "id": "r5-q6",
+          "type": "Ordering",
+          "text": "Se\u0159a\u010Fte tyto planety slune\u010Dn\u00ED soustavy podle vzd\u00E1lenosti od Slunce od NEJBLI\u017D\u0160\u00CD po NEJVZD\u00C1LEN\u011AJ\u0160\u00CD:",
+          "options": [
+            "Venu\u0161e",
+            "Mars",
+            "Jupiter",
+            "Saturn"
+          ],
+          "correctAnswer": "Venu\u0161e \u2192 Mars \u2192 Jupiter \u2192 Saturn",
+          "correctOrder": [
+            "Venu\u0161e",
+            "Mars",
+            "Jupiter",
+            "Saturn"
+          ],
+          "hostNote": "Merkur, Venu\u0161e, Zem\u011B, Mars, Jupiter, Saturn, Uran, Neptun.",
+          "timeLimitSeconds": 30
+        },
+        {
+          "id": "r5-q7",
+          "type": "TextInput",
+          "text": "Kolik metr\u016F (p\u0159esn\u011B na cel\u00E9 metry) m\u011B\u0159\u00ED ofici\u00E1ln\u00ED maratonsk\u00FD b\u011Bh?",
+          "correctAnswer": "42 195 metr\u016F (42,195 km)",
+          "acceptedAnswers": [
+            "42195",
+            "42 195",
+            "42195 m",
+            "42 195 m"
+          ],
+          "hostNote": "Vzd\u00E1lenost stanovena na OH 1908 v Lond\u00FDn\u011B (od hradu Windsor ke kr\u00E1lovsk\u00E9 l\u00F3\u017Ei).",
+          "timeLimitSeconds": 30
+        },
+        {
+          "id": "r5-q8",
+          "type": "MultipleChoice",
+          "text": "Kter\u00FD \u010Desk\u00FD v\u011Bdec je pova\u017Eov\u00E1n za zakladatele modern\u00ED genetiky d\u00EDky pokus\u016Fm s k\u0159\u00ED\u017Een\u00EDm hrachu v Brn\u011B?",
+          "options": [
+            "Jan Evangelista Purkyn\u011B",
+            "Gregor Johann Mendel",
+            "Jaroslav Heyrovsk\u00FD",
+            "Otto Wichterle"
+          ],
+          "correctAnswer": "Gregor Johann Mendel",
+          "hostNote": "Sv\u00E9 z\u00E1kony d\u011Bdi\u010Dnosti publikoval v roce 1866 v Brn\u011B.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r5-q9",
+          "type": "TextInput",
+          "text": "Jak se jmenuje opera\u010Dn\u00ED syst\u00E9m s tu\u010D\u0148\u00E1kem Tuxem ve znaku, jeho\u017E j\u00E1dro vytvo\u0159il Linus Torvalds?",
+          "correctAnswer": "Linux",
+          "acceptedAnswers": [
+            "Linux"
+          ],
+          "hostNote": "Prvn\u00ED verze j\u00E1dra byla ozn\u00E1mena v roce 1991.",
+          "timeLimitSeconds": 20
+        },
+        {
+          "id": "r5-q10",
+          "type": "MultipleChoice",
+          "text": "Kter\u00FD fotbalov\u00FD klub vyhr\u00E1l nejv\u00EDce titul\u016F v Lize mistr\u016F UEFA (v\u010Detn\u011B PMEZ)?",
+          "options": [
+            "AC Mil\u00E1n",
+            "Bayern Mnichov",
+            "Real Madrid",
+            "Liverpool"
+          ],
+          "correctAnswer": "Real Madrid",
+          "hostNote": "15 titul\u016F (v\u010Detn\u011B v\u00EDt\u011Bzstv\u00ED 2024).",
+          "timeLimitSeconds": 20
+        },
+        {
+          "id": "r5-q11",
+          "type": "TextInput",
+          "text": "Jakou fyzik\u00E1ln\u00ED jednotkou (p\u0159\u00EDjmen\u00EDm v\u011Bdce) se m\u011B\u0159\u00ED elektrick\u00FD odpor?",
+          "correctAnswer": "Ohm (\u03A9)",
+          "acceptedAnswers": [
+            "Ohm",
+            "\u00D3m",
+            "Om"
+          ],
+          "hostNote": "Pojmenov\u00E1na po n\u011Bmeck\u00E9m fyzikovi Georgu Simonu Ohmovi.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "r5-q12",
+          "type": "MultipleChoice",
+          "text": "Kter\u00E1 \u010D\u00E1st oka reguluje mno\u017Estv\u00ED sv\u011Btla vstupuj\u00EDc\u00EDho na s\u00EDtnici?",
+          "options": [
+            "Rohovka",
+            "Duhovka (zornice)",
+            "Sklivec",
+            "O\u010Dn\u00ED nerv"
+          ],
+          "correctAnswer": "Duhovka (zornice)",
+          "hostNote": "Svaly duhovky roz\u0161i\u0159uj\u00ED a zu\u017Euj\u00ED zornici jako clona fotoapar\u00E1tu.",
+          "timeLimitSeconds": 25
+        }
+      ]
+    },
+    {
+      "roundNumber": 6,
+      "title": "Fin\u00E1lov\u00FD rozst\u0159el",
+      "description": "10 t\u011B\u017E\u0161\u00EDch fin\u00E1lov\u00FDch ot\u00E1zek za dvojn\u00E1sobek bod\u016F! Nezapome\u0148te si p\u0159edem vybrat 2 ot\u00E1zky pro \u017Dol\u00EDka!",
+      "isFinal": true,
+      "pointMultiplier": 2,
+      "questions": [
+        {
+          "id": "f-q1",
+          "type": "TextInput",
+          "text": "Ve kter\u00E9m roce vzniklo samostatn\u00E9 \u010Ceskoslovensko?",
+          "correctAnswer": "1918 (28. \u0159\u00EDjna 1918)",
+          "acceptedAnswers": [
+            "1918"
+          ],
+          "hostNote": "Prvn\u00EDm prezidentem se stal Tom\u00E1\u0161 Garrigue Masaryk.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "f-q2",
+          "type": "MultipleChoice",
+          "text": "Kter\u00FD \u010Desk\u00FD nositel Nobelovy ceny ji z\u00EDskal v roce 1959 za objev polarografie?",
+          "options": [
+            "Jaroslav Seifert",
+            "Jaroslav Heyrovsk\u00FD",
+            "Carl Ferdinand Cori",
+            "Otto Wichterle"
+          ],
+          "correctAnswer": "Jaroslav Heyrovsk\u00FD",
+          "hostNote": "Nobelova cena za chemii 1959; Jaroslav Seifert ji z\u00EDskal za literaturu roku 1984.",
+          "timeLimitSeconds": 30
+        },
+        {
+          "id": "f-q3",
+          "type": "Ordering",
+          "text": "Se\u0159a\u010Fte tyto \u010Desk\u00E9 panovn\u00EDky chronologicky od NEJSTAR\u0160\u00CDHO po NEJNOV\u011AJ\u0160\u00CDHO:",
+          "options": [
+            "P\u0159emysl Otakar II.",
+            "Karel IV.",
+            "Ji\u0159\u00ED z Pod\u011Bbrad",
+            "Rudolf II."
+          ],
+          "correctAnswer": "P\u0159emysl Otakar II. (1253) \u2192 Karel IV. (1346) \u2192 Ji\u0159\u00ED z Pod\u011Bbrad (1458) \u2192 Rudolf II. (1576)",
+          "correctOrder": [
+            "P\u0159emysl Otakar II.",
+            "Karel IV.",
+            "Ji\u0159\u00ED z Pod\u011Bbrad",
+            "Rudolf II."
+          ],
+          "hostNote": "Kr\u00E1l \u017Eelezn\u00FD a zlat\u00FD, Otec vlasti, Husitsk\u00FD kr\u00E1l, C\u00EDsa\u0159 alchymist\u016F.",
+          "timeLimitSeconds": 40
+        },
+        {
+          "id": "f-q4",
+          "type": "TextInput",
+          "text": "Jak se jmenuje nejmen\u0161\u00ED nez\u00E1visl\u00FD st\u00E1t sv\u011Bta podle rozlohy i po\u010Dtu obyvatel?",
+          "correctAnswer": "Vatik\u00E1n (0,44 km\u00B2)",
+          "acceptedAnswers": [
+            "Vatik\u00E1n",
+            "Vatikan",
+            "Vatican"
+          ],
+          "hostNote": "Enkl\u00E1va uvnit\u0159 italsk\u00E9ho \u0158\u00EDma.",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "f-q5",
+          "type": "MultipleChoice",
+          "text": "Kter\u00FD kov je p\u0159i b\u011B\u017En\u00E9 pokojov\u00E9 teplot\u011B (20 \u00B0C) v kapaln\u00E9m skupenstv\u00ED?",
+          "options": [
+            "Gallium",
+            "Rtu\u0165",
+            "Olovo",
+            "C\u00EDn"
+          ],
+          "correctAnswer": "Rtu\u0165",
+          "hostNote": "Teplota t\u00E1n\u00ED rtuti je -38,8 \u00B0C (gallium taje a\u017E p\u0159i ~29,8 \u00B0C, v ruce).",
+          "timeLimitSeconds": 25
+        },
+        {
+          "id": "f-q6",
+          "type": "TextInput",
+          "text": "Kter\u00FD britsk\u00FD fyzik a autor knihy \u201EStru\u010Dn\u00E1 historie \u010Dasu\u201C se proslavil v\u00FDzkumem \u010Dern\u00FDch d\u011Br?",
+          "correctAnswer": "Stephen Hawking",
+          "acceptedAnswers": [
+            "Stephen Hawking",
+            "Hawking"
+          ],
+          "hostNote": "Hawkingovo z\u00E1\u0159en\u00ED, 1942\u20132018.",
+          "timeLimitSeconds": 30
+        },
+        {
+          "id": "f-q7",
+          "type": "MultipleChoice",
+          "text": "Kolik zlat\u00FDch olympijsk\u00FDch medail\u00ED vyhr\u00E1l Emil Z\u00E1topek na jedn\u011Bch hr\u00E1ch v Helsink\u00E1ch v roce 1952?",
+          "options": [
+            "2",
+            "3",
+            "4",
+            "5"
+          ],
+          "correctAnswer": "3",
+          "hostNote": "Vyhr\u00E1l 5 000 m, 10 000 m i maraton \u2013 kousek, kter\u00FD u\u017E nikdo nikdy nezopakoval!",
+          "timeLimitSeconds": 30
+        },
+        {
+          "id": "f-q8",
+          "type": "Ordering",
+          "text": "Se\u0159a\u010Fte tyto sv\u011Btov\u00E9 metropole podle zem\u011Bpisn\u00E9 \u0161\u00ED\u0159ky od NEJSEVERN\u011AJ\u0160\u00CD po NEJJI\u017DN\u011AJ\u0160\u00CD:",
+          "options": [
+            "Reykjav\u00EDk",
+            "Praha",
+            "\u0158\u00EDm",
+            "K\u00E1hira"
+          ],
+          "correctAnswer": "Reykjav\u00EDk (64\u00B0N) \u2192 Praha (50\u00B0N) \u2192 \u0158\u00EDm (42\u00B0N) \u2192 K\u00E1hira (30\u00B0N)",
+          "correctOrder": [
+            "Reykjav\u00EDk",
+            "Praha",
+            "\u0158\u00EDm",
+            "K\u00E1hira"
+          ],
+          "hostNote": "Jasn\u00FD severoji\u017En\u00ED gradient p\u0159es Evropu do severn\u00ED Afriky.",
+          "timeLimitSeconds": 35
+        },
+        {
+          "id": "f-q9",
+          "type": "TextInput",
+          "text": "Jak se naz\u00FDv\u00E1 nejv\u011Bt\u0161\u00ED m\u011Bs\u00EDc planety Saturn, kter\u00FD m\u00E1 hustou atmosf\u00E9ru a jezera kapaln\u00E9ho metanu?",
+          "correctAnswer": "Titan",
+          "acceptedAnswers": [
+            "Titan"
+          ],
+          "hostNote": "V roce 2005 na n\u011Bm p\u0159ist\u00E1la evropsk\u00E1 sonda Huygens.",
+          "timeLimitSeconds": 30
+        },
+        {
+          "id": "f-q10",
+          "type": "MultipleChoice",
+          "text": "Kter\u00E1 kniha je po Bibli celosv\u011Btov\u011B nejp\u0159ekl\u00E1dan\u011Bj\u0161\u00EDm beletristick\u00FDm d\u00EDlem (p\u0159es 500 jazyk\u016F a dialekt\u016F)?",
+          "options": [
+            "Harry Potter a K\u00E1men mudrc\u016F",
+            "Mal\u00FD princ",
+            "Alenka v \u0159\u00ED\u0161i div\u016F",
+            "Don Quijote"
+          ],
+          "correctAnswer": "Mal\u00FD princ",
+          "hostNote": "Antoine de Saint-Exup\u00E9ry (1943). Z\u00E1v\u011Bre\u010Dn\u00E1 fanf\u00E1ra p\u0159i odhalen\u00ED!",
+          "timeLimitSeconds": 30,
+          "media": {
+            "type": "audio",
+            "src": "media/fanfare-reveal.wav",
+            "startSeconds": 0,
+            "endSeconds": 3,
+            "playbackMode": "onReveal",
+            "transcript": "Slavnostn\u00ED fin\u00E1lov\u00E1 fanf\u00E1ra."
+          }
+        }
+      ]
+    }
+  ]
+}

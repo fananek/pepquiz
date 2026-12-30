@@ -766,6 +766,7 @@ public sealed class GameEngineService : IDisposable
             _session.IsPaused = false;
             _session.IsQuestionMediaTriggered = false;
             _session.QuestionMediaPlaySeq = 0;
+            _session.QuestionLockReason = null;
             _session.CurrentQuestionSequenceCounter = 0;
 
             _session.QuestionOverrides.TryGetValue(question.Id, out var overrides);
@@ -871,6 +872,7 @@ public sealed class GameEngineService : IDisposable
 
             _session.State = GameState.QuestionActive;
             _session.IsPaused = false;
+            _session.QuestionLockReason = null;
             _session.PausedRemainingSeconds = null;
             _session.QuestionStartedAtUtc = now;
             _session.QuestionEndsAtUtc = now.AddSeconds(duration);
@@ -1212,7 +1214,7 @@ public sealed class GameEngineService : IDisposable
             var connectedTeamIds = _session.Teams.Values.Where(t => t.IsConnected).Select(t => t.Id).ToList();
             if (connectedTeamIds.Count > 0 && connectedTeamIds.All(id => questionAnswers.ContainsKey(id)))
             {
-                LockCurrentQuestionUnlocked();
+                LockCurrentQuestionUnlocked("allAnswered");
             }
 
             _persistence.SaveSessionAtomic(_session);
@@ -1233,7 +1235,7 @@ public sealed class GameEngineService : IDisposable
             if (_session.State is not (GameState.QuestionActive or GameState.QuestionReady))
                 return new OperationResult(false, "Otázka není aktivní.");
 
-            LockCurrentQuestionUnlocked();
+            LockCurrentQuestionUnlocked("manual");
             _persistence.SaveSessionAtomic(_session);
             await BroadcastStateUnlockedAsync();
             return new OperationResult(true);
@@ -1381,7 +1383,7 @@ public sealed class GameEngineService : IDisposable
                 return new OperationResult(false, "Není vybrána žádná otázka.");
 
             if (_session.State is GameState.QuestionActive or GameState.QuestionReady)
-                LockCurrentQuestionUnlocked();
+                LockCurrentQuestionUnlocked("manual");
 
             if (_session.State != GameState.QuestionLocked)
                 return new OperationResult(false, "Odpověď lze odhalit po uzavření hlasování.");
@@ -2024,10 +2026,11 @@ public sealed class GameEngineService : IDisposable
 
     // --- Internal unlocked helpers ---
 
-    private void LockCurrentQuestionUnlocked()
+    private void LockCurrentQuestionUnlocked(string reason = "manual")
     {
         CancelTimerUnlocked();
         _session.State = GameState.QuestionLocked;
+        _session.QuestionLockReason = reason;
         _session.IsPaused = false;
         _session.PausedRemainingSeconds = null;
         _session.QuestionEndsAtUtc = null;
@@ -2131,7 +2134,7 @@ public sealed class GameEngineService : IDisposable
                         currentQ is not null &&
                         string.Equals(currentQ.Id, questionId, StringComparison.Ordinal))
                     {
-                        LockCurrentQuestionUnlocked();
+                        LockCurrentQuestionUnlocked("timeExpired");
                         _persistence.SaveSessionAtomic(_session);
                         await BroadcastStateUnlockedAsync();
                     }
@@ -2342,7 +2345,8 @@ public sealed class GameEngineService : IDisposable
                 revealSecrets ? effectiveCorrectAnswer : null,
                 revealSecrets ? correctOrder : null,
                 isHost ? acceptedAnswers : null,
-                isHost ? hostNote : null
+                isHost ? hostNote : null,
+                _session.State is GameState.QuestionLocked or GameState.QuestionReveal ? _session.QuestionLockReason : null
             );
         }
 

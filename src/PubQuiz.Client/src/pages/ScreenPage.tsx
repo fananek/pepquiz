@@ -9,6 +9,7 @@ import {
   HelpCircle,
   Info,
   Lightbulb,
+  Lock,
   Maximize2,
   PauseCircle,
   Sparkles,
@@ -723,8 +724,20 @@ export function ScreenPage() {
               className="max-w-6xl mx-auto w-full text-center space-y-8"
             >
               <div className="surface-card p-10 space-y-4">
-                <Timer className="w-16 h-16 text-[var(--accent)] mx-auto" aria-hidden="true" />
-                <h1 className="text-3xl sm:text-5xl font-black m-0">{t.screen.votingLockedTitle}</h1>
+                {q.lockReason === 'allAnswered' ? (
+                  <CheckCircle2 className="w-16 h-16 text-[var(--success)] mx-auto" aria-hidden="true" />
+                ) : q.lockReason === 'timeExpired' ? (
+                  <Timer className="w-16 h-16 text-[var(--accent)] mx-auto" aria-hidden="true" />
+                ) : (
+                  <Lock className="w-16 h-16 text-[var(--accent)] mx-auto" aria-hidden="true" />
+                )}
+                <h1 className="text-3xl sm:text-5xl font-black m-0">
+                  {q.lockReason === 'allAnswered'
+                    ? t.screen.votingLockedAllAnsweredTitle
+                    : q.lockReason === 'timeExpired'
+                      ? t.screen.votingLockedTimeUpTitle
+                      : t.screen.votingLockedTitle}
+                </h1>
                 <p className="text-xl text-[var(--text-secondary)] m-0">{t.screen.votingLockedSubtitle}</p>
                 <p className="text-2xl font-bold pt-4 text-[var(--text-primary)] m-0">{q.text}</p>
               </div>

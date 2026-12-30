@@ -260,9 +260,18 @@ public sealed class GameEngineIntegrationTests : IDisposable
         var sequences = results.Select(r => r.AnswerSequence!.Value).OrderBy(x => x).ToList();
         Assert.Equal(Enumerable.Range(1, 12).ToList(), sequences);
 
-        // Auto-locked once all connected teams answered!
-        var lockedSnap = await engine.BuildSnapshotAsync(QuizRoles.Host);
+        // Auto-locked once all connected teams answered -> lockReason must reflect "allAnswered", not "timeExpired"
+        var lockedSnap = await engine.BuildSnapshotAsync(QuizRoles.Screen);
         Assert.Equal(GameState.QuestionLocked, lockedSnap.State);
+        Assert.Equal("allAnswered", lockedSnap.CurrentQuestion!.LockReason);
+
+        // Starting next question clears LockReason; manual lock sets "manual"
+        await engine.StartQuestionAsync(0, 1, autoStartOverride: true);
+        var nextActive = await engine.BuildSnapshotAsync(QuizRoles.Screen);
+        Assert.Null(nextActive.CurrentQuestion!.LockReason);
+        await engine.LockQuestionAsync();
+        var manuallyLocked = await engine.BuildSnapshotAsync(QuizRoles.Screen);
+        Assert.Equal("manual", manuallyLocked.CurrentQuestion!.LockReason);
     }
 
     [Fact]

@@ -157,6 +157,7 @@ public sealed class ActiveSessionData
     public double? PausedRemainingSeconds { get; set; }
     public bool IsQuestionMediaTriggered { get; set; }
     public int QuestionMediaPlaySeq { get; set; }
+    public string? QuestionLockReason { get; set; }
     public double ActiveTimeLimitSeconds { get; set; }
     public int ActiveBasePoints { get; set; }
     public int ActiveSpeedBonusMax { get; set; }
@@ -236,7 +237,8 @@ public sealed record ActiveQuestionPublicDto(
     string? CorrectAnswer,
     List<string>? CorrectOrder,
     List<string>? AcceptedAnswers,
-    string? HostNote
+    string? HostNote,
+    string? LockReason = null
 );
 
 public sealed record TeamQuestionOutcomeDto(
