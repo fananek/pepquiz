@@ -55,20 +55,43 @@ async function requestJson<T>(
 
 export const api = {
   // Auth
-  loginHost(pin: string) {
+  getHostAuthConfig() {
+    return requestJson<{ totpRequired: boolean; allowScreenPasswordLogin: boolean }>(
+      '/api/auth/host-config',
+      { method: 'GET' }
+    );
+  },
+  loginHost(password: string, totpCode?: string) {
     return requestJson<AuthTokenResponse>('/api/auth/host', {
       method: 'POST',
-      body: JSON.stringify({ pin })
+      body: JSON.stringify({
+        password,
+        pin: password,
+        totpCode: totpCode?.trim() || undefined
+      })
     });
   },
   logout() {
     return requestJson<{ success: boolean }>('/api/auth/logout', { method: 'POST' });
   },
-  pairScreen(payload: { pin?: string; launchToken?: string }) {
+  pairScreen(payload: { pin?: string; password?: string; launchToken?: string }) {
     return requestJson<AuthTokenResponse>('/api/auth/screen', {
       method: 'POST',
       body: JSON.stringify(payload)
     });
+  },
+  createScreenPairRequest() {
+    return requestJson<{ requestId: string; pairingCode: string; expiresAtUtc: string }>(
+      '/api/auth/screen/pair-request',
+      { method: 'POST' }
+    );
+  },
+  pollScreenPairStatus(requestId: string) {
+    return requestJson<{
+      status: 'pending' | 'approved' | 'expired';
+      auth?: AuthTokenResponse | null;
+      expiresAtUtc?: string | null;
+    }>(`/api/auth/screen/pair-status/${encodeURIComponent(requestId)}`, { method: 'GET' });
   },
   issueScreenTokenFromHost(hostToken: string) {
     return requestJson<AuthTokenResponse>('/api/host/screen/token', { method: 'POST' }, hostToken);
@@ -77,6 +100,16 @@ export const api = {
     return requestJson<{ launchToken: string; launchUrl: string; expiresAtUtc: string }>(
       '/api/host/screen/launch-link',
       { method: 'POST' },
+      hostToken
+    );
+  },
+  approveScreenPair(hostToken: string, pairingCode: string) {
+    return requestJson<{ success: boolean; error?: string }>(
+      '/api/host/screen/approve-pair',
+      {
+        method: 'POST',
+        body: JSON.stringify({ pairingCode })
+      },
       hostToken
     );
   },

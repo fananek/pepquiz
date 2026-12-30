@@ -21,6 +21,7 @@ import {
   Plus,
   Save,
   Settings,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
@@ -225,6 +226,8 @@ export function DesignerPage() {
     }
   });
   const [pin, setPin] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [totpRequired, setTotpRequired] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
   const [quizzes, setQuizzes] = useState<QuizSummary[]>([]);
@@ -300,6 +303,14 @@ export function DesignerPage() {
     } catch {
       return [];
     }
+  }, [token]);
+
+  useEffect(() => {
+    if (token) return;
+    api
+      .getHostAuthConfig()
+      .then((cfg) => setTotpRequired(Boolean(cfg.totpRequired)))
+      .catch(() => {});
   }, [token]);
 
   useEffect(() => {
@@ -765,31 +776,56 @@ export function DesignerPage() {
               e.preventDefault();
               setLoginError(null);
               try {
-                const res = await api.loginHost(pin.trim());
+                const res = await api.loginHost(pin.trim(), totpRequired ? totpCode.trim() : undefined);
                 setToken(res.token);
+                setPin('');
+                setTotpCode('');
                 try {
                   localStorage.setItem(HOST_TOKEN_KEY, res.token);
                 } catch {}
               } catch (err) {
-                setLoginError(err instanceof Error ? err.message : 'Nesprávný PIN.');
+                setLoginError(err instanceof Error ? err.message : 'Nesprávné heslo moderátora.');
               }
             }}
             className="space-y-4"
           >
             <div className="flex flex-col gap-1.5">
               <label htmlFor="designer-pin" className="font-bold text-sm">
-                PIN moderátora
+                Heslo moderátora
               </label>
               <input
                 id="designer-pin"
+                name="password"
                 type="password"
-                inputMode="numeric"
+                autoComplete="current-password"
                 required
                 value={pin}
                 onChange={(e) => setPin(e.target.value)}
-                className="text-center font-mono text-2xl tracking-widest"
+                placeholder="••••••••••••"
+                className="text-center font-mono text-lg tracking-wider"
               />
             </div>
+            {totpRequired && (
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="designer-totp" className="font-bold text-sm flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+                  <span>Ověřovací kód (2FA / Autentikátor)</span>
+                </label>
+                <input
+                  id="designer-totp"
+                  name="totp"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  required
+                  maxLength={7}
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                  placeholder="000 000"
+                  className="text-center font-mono text-2xl tracking-widest"
+                />
+              </div>
+            )}
             {loginError && (
               <div role="alert" className="p-3 rounded-xl bg-[var(--danger-soft)] text-[var(--danger)] text-sm font-bold">
                 {loginError}

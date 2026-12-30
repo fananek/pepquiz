@@ -25,6 +25,10 @@ public sealed class PubQuizOptions
     public string QuizzesDirectory { get; set; } = "quizzes";
     public string StateDirectory { get; set; } = "state";
     public string HostPin { get; set; } = string.Empty;
+    public string HostPassword { get; set; } = string.Empty;
+    public string HostPasswordHash { get; set; } = string.Empty;
+    public string HostTotpSecret { get; set; } = string.Empty;
+    public bool AllowScreenPasswordLogin { get; set; } = false;
     public string PublicBaseUrl { get; set; } = string.Empty;
     public string JwtIssuer { get; set; } = "PubQuizEngine";
     public string JwtAudience { get; set; } = "PubQuizClients";
@@ -35,14 +39,48 @@ public sealed class PubQuizOptions
     public HttpsOptions Https { get; set; } = new();
 }
 
-public sealed record HostLoginRequest(string Pin);
+public sealed record HostLoginRequest(
+    string? Pin = null,
+    string? Password = null,
+    string? TotpCode = null
+)
+{
+    public string? EffectivePassword => !string.IsNullOrEmpty(Password) ? Password : Pin;
+}
 
-public sealed record ScreenPairRequest(string? Pin = null, string? LaunchToken = null, string? Code = null);
+public sealed record HostAuthConfigResponse(
+    bool TotpRequired,
+    bool AllowScreenPasswordLogin
+);
+
+public sealed record ScreenPairRequest(
+    string? Pin = null,
+    string? LaunchToken = null,
+    string? Code = null,
+    string? Password = null
+)
+{
+    public string? EffectivePassword => !string.IsNullOrEmpty(Password) ? Password : Pin;
+}
 
 public sealed record ScreenLaunchLinkResponse(
     string LaunchToken,
     string LaunchUrl,
     DateTimeOffset ExpiresAtUtc
+);
+
+public sealed record ScreenPairRequestResponse(
+    string RequestId,
+    string PairingCode,
+    DateTimeOffset ExpiresAtUtc
+);
+
+public sealed record ScreenPairApproveRequest(string PairingCode);
+
+public sealed record ScreenPairStatusResponse(
+    string Status,
+    AuthTokenResponse? Auth = null,
+    DateTimeOffset? ExpiresAtUtc = null
 );
 
 public sealed record PlayerJoinRequest(

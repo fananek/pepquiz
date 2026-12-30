@@ -17,6 +17,9 @@ state/
 *.pfx
 *.p12
 *.key
+.env
+.env.*
+appsettings.Local.json
 
 # OS & IDE
 .DS_Store

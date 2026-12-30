@@ -18,12 +18,14 @@ import {
   LogOut,
   Megaphone,
   MessageSquare,
+  Monitor,
   Pause,
   PencilRuler,
   Play,
   PlusCircle,
   QrCode,
   RotateCcw,
+  ShieldCheck,
   SkipForward,
   Sparkles,
   Trash2,
@@ -62,6 +64,8 @@ export function HostPage() {
     }
   });
   const [pin, setPin] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [totpRequired, setTotpRequired] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
 
@@ -83,6 +87,17 @@ export function HostPage() {
   const [scoreModalTeam, setScoreModalTeam] = useState<{ id: string; name: string } | null>(null);
   const [reconnectTeam, setReconnectTeam] = useState<HostTeamInfo | null>(null);
   const [spectatorQrTeamId, setSpectatorQrTeamId] = useState<string | null>(null);
+  const [pairScreenOpen, setPairScreenOpen] = useState(false);
+  const [pairScreenCode, setPairScreenCode] = useState('');
+  const [pairScreenBusy, setPairScreenBusy] = useState(false);
+  const [pairScreenError, setPairScreenError] = useState<string | null>(null);
+  const [pairScreenSuccess, setPairScreenSuccess] = useState(false);
+  const [screenLaunchLink, setScreenLaunchLink] = useState<{
+    launchUrl: string;
+    expiresAtUtc: string;
+  } | null>(null);
+  const [screenLaunchLinkBusy, setScreenLaunchLinkBusy] = useState(false);
+  const [linkNowMs, setLinkNowMs] = useState(() => Date.now());
   const [directAwardOpen, setDirectAwardOpen] = useState(false);
   const [directAwardTeamId, setDirectAwardTeamId] = useState('');
   const [directAwardTaskId, setDirectAwardTaskId] = useState('');
@@ -195,6 +210,14 @@ export function HostPage() {
     container.scrollTo({ top: desiredTop, behavior });
   }, [activeQuizId, activeRoundIdx, activeQuestionIdx, isAtQuizStart]);
 
+  useEffect(() => {
+    if (token) return;
+    api
+      .getHostAuthConfig()
+      .then((cfg) => setTotpRequired(Boolean(cfg.totpRequired)))
+      .catch(() => {});
+  }, [token]);
+
   // Connect SignalR & load quizzes list once authenticated
   useEffect(() => {
     if (!token) return;
@@ -294,7 +317,7 @@ export function HostPage() {
       ) {
         return;
       }
-      if (loadQuizOpen || editOpen || screenMsgOpen || playerMsgOpen || scoreModalTeam || reconnectTeam || directAwardOpen || resetOpen || removeTeamTarget || shortcutsOpen) {
+      if (loadQuizOpen || editOpen || screenMsgOpen || playerMsgOpen || scoreModalTeam || reconnectTeam || spectatorQrTeamId || pairScreenOpen || directAwardOpen || resetOpen || removeTeamTarget || shortcutsOpen) {
         return;
       }
 
@@ -348,6 +371,8 @@ export function HostPage() {
     playerMsgOpen,
     scoreModalTeam,
     reconnectTeam,
+    spectatorQrTeamId,
+    pairScreenOpen,
     directAwardOpen,
     resetOpen,
     removeTeamTarget,
@@ -361,17 +386,88 @@ export function HostPage() {
     setLoginError(null);
     setLoggingIn(true);
     try {
-      const res = await api.loginHost(pin.trim());
+      const res = await api.loginHost(pin.trim(), totpRequired ? totpCode.trim() : undefined);
       setToken(res.token);
+      setPin('');
+      setTotpCode('');
       try {
         localStorage.setItem(HOST_TOKEN_KEY, res.token);
       } catch {}
     } catch (err) {
-      setLoginError(err instanceof Error ? err.message : 'Nesprávný PIN.');
+      setLoginError(err instanceof Error ? err.message : 'Nesprávné heslo moderátora.');
     } finally {
       setLoggingIn(false);
     }
   };
+
+  const handleApproveScreenPair = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    setPairScreenError(null);
+    setPairScreenSuccess(false);
+    setPairScreenBusy(true);
+    try {
+      await api.approveScreenPair(token, pairScreenCode.trim());
+      setPairScreenCode('');
+      setPairScreenSuccess(true);
+    } catch (err) {
+      setPairScreenError(err instanceof Error ? err.message : 'Párování projektoru se nezdařilo.');
+    } finally {
+      setPairScreenBusy(false);
+    }
+  };
+
+  const generateScreenLaunchLink = useCallback(
+    async (autoCopyKey?: string) => {
+      if (!token) return;
+      setScreenLaunchLinkBusy(true);
+      try {
+        const res = await api.createScreenLaunchLink(token);
+        setScreenLaunchLink({ launchUrl: res.launchUrl, expiresAtUtc: res.expiresAtUtc });
+        setLinkNowMs(Date.now());
+        if (autoCopyKey) {
+          navigator.clipboard?.writeText(res.launchUrl).then(() => {
+            setCopiedKey(autoCopyKey);
+            window.setTimeout(() => setCopiedKey(null), 1800);
+          });
+        }
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : 'Nepodařilo se vygenerovat jednorázový odkaz.');
+      } finally {
+        setScreenLaunchLinkBusy(false);
+      }
+    },
+    [token]
+  );
+
+  const autoFetchLaunchLinkRef = useRef(false);
+
+  // Auto-generate a fresh one-time 5-min screen launch link when entering Lobby or Pair Screen modal
+  useEffect(() => {
+    if (!token) {
+      autoFetchLaunchLinkRef.current = false;
+      setScreenLaunchLink(null);
+      return;
+    }
+    const shouldDisplay = gameState?.state === 'Lobby' || pairScreenOpen;
+    if (!shouldDisplay) {
+      autoFetchLaunchLinkRef.current = false;
+      return;
+    }
+    const isExpired =
+      !screenLaunchLink || Date.parse(screenLaunchLink.expiresAtUtc) <= Date.now() + 5000;
+    if (isExpired && !autoFetchLaunchLinkRef.current) {
+      autoFetchLaunchLinkRef.current = true;
+      void generateScreenLaunchLink();
+    }
+  }, [token, gameState?.state, pairScreenOpen, screenLaunchLink, generateScreenLaunchLink]);
+
+  // Periodically refresh validity indicator for the displayed 5-min launch link
+  useEffect(() => {
+    if (!screenLaunchLink) return;
+    const timer = window.setInterval(() => setLinkNowMs(Date.now()), 10_000);
+    return () => window.clearInterval(timer);
+  }, [screenLaunchLink]);
 
   const handleLogout = () => {
     void api.logout().catch(() => {});
@@ -474,17 +570,38 @@ export function HostPage() {
               </label>
               <input
                 id="host-pin"
-                name="pin"
+                name="password"
                 type="password"
-                inputMode="numeric"
                 autoComplete="current-password"
                 required
                 value={pin}
                 onChange={(e) => setPin(e.target.value)}
-                placeholder="••••••"
-                className="text-center font-mono text-2xl tracking-widest"
+                placeholder="••••••••••••"
+                className="text-center font-mono text-lg tracking-wider"
               />
             </div>
+            {totpRequired && (
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="host-totp" className="font-bold text-sm flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+                  <span>{t.auth.hostTotpLabel}</span>
+                </label>
+                <input
+                  id="host-totp"
+                  name="totp"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  required
+                  maxLength={7}
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                  placeholder="000 000"
+                  className="text-center font-mono text-2xl tracking-widest"
+                />
+                <span className="text-xs text-[var(--text-muted)]">{t.auth.hostTotpHint}</span>
+              </div>
+            )}
             {loginError && (
               <div role="alert" className="p-3 rounded-xl bg-[var(--danger-soft)] text-[var(--danger)] text-sm font-bold flex items-center gap-2">
                 <XCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -582,6 +699,21 @@ export function HostPage() {
               <PencilRuler className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>{t.host.designerBtn}</span>
             </Link>
+            <button
+              type="button"
+              onClick={() => {
+                setPairScreenError(null);
+                setPairScreenSuccess(false);
+                setPairScreenCode('');
+                setPairScreenOpen(true);
+              }}
+              aria-label={t.host.pairScreenBtn}
+              title={t.host.pairScreenTitle}
+              className="btn-secondary !py-1.5 !px-2.5 !min-h-[40px] text-xs sm:text-sm whitespace-nowrap shrink-0"
+            >
+              <Monitor className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+              <span className="hidden xl:inline">{t.host.pairScreenBtn}</span>
+            </button>
             <button
               type="button"
               onClick={() => setShortcutsOpen(true)}
@@ -851,14 +983,14 @@ export function HostPage() {
                   </div>
                 )}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="elevated-card p-4 space-y-2.5">
+                  <div className="elevated-card p-4 space-y-3">
                     <div className="text-xs font-extrabold uppercase text-[var(--text-muted)]">
                       Projektor (/screen)
                     </div>
                     <p className="text-xs text-[var(--text-secondary)] m-0 leading-snug">
-                      Chráněno stejným PINem jako moderátor. Odtud projektor otevřete bez zadávání PINu (nebo zkopírujte jednorázový 5min odkaz pro jiný počítač/TV).
+                      Bez zadávání hesla moderátora na projektoru: otevřete jej přímo v tomto prohlížeči, spárujte 6znakovým kódem nebo použijte jednorázový 5min odkaz níže.
                     </p>
-                    <div className="flex flex-wrap gap-2 pt-1">
+                    <div className="flex flex-wrap gap-2">
                       <a
                         href="/screen"
                         target="_blank"
@@ -870,18 +1002,76 @@ export function HostPage() {
                       </a>
                       <button
                         type="button"
-                        onClick={() =>
-                          runAction(async () => {
-                            const res = await api.createScreenLaunchLink(token);
-                            copyToClipboard(res.launchUrl, 'screen');
-                          })
-                        }
+                        onClick={() => {
+                          setPairScreenError(null);
+                          setPairScreenSuccess(false);
+                          setPairScreenCode('');
+                          setPairScreenOpen(true);
+                        }}
                         className="btn-secondary !py-2 !px-3 !min-h-[40px] text-sm"
                       >
-                        <Copy className="w-4 h-4" aria-hidden="true" />
-                        {copiedKey === 'screen' ? 'Jednorázový odkaz zkopírován!' : 'Jednorázový odkaz (5 min)'}
+                        <Monitor className="w-4 h-4" aria-hidden="true" />
+                        {t.host.pairScreenBtn}
                       </button>
                     </div>
+
+                    {(() => {
+                      const expiresMs = screenLaunchLink ? Date.parse(screenLaunchLink.expiresAtUtc) : 0;
+                      const isExpired = !screenLaunchLink || expiresMs <= linkNowMs;
+                      const expiresTimeLabel = screenLaunchLink
+                        ? new Date(expiresMs).toLocaleTimeString(lang === 'cs' ? 'cs-CZ' : 'en-US', {
+                            hour: '2-digit',
+                            minute: '2-digit'
+                          })
+                        : '';
+                      return (
+                        <div className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold uppercase">
+                            <span className="text-[var(--text-muted)]">{t.host.oneTimeScreenLinkLabel}</span>
+                            {screenLaunchLink && (
+                              <span
+                                className={
+                                  isExpired ? 'text-[var(--warning)]' : 'text-[var(--success)]'
+                                }
+                              >
+                                {isExpired
+                                  ? t.host.oneTimeScreenLinkExpired
+                                  : formatTemplate(t.host.oneTimeScreenLinkValidUntil, { time: expiresTimeLabel })}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs font-mono text-[var(--text-secondary)] break-all select-all">
+                            {screenLaunchLink ? screenLaunchLink.launchUrl : t.app.connecting}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              disabled={screenLaunchLinkBusy}
+                              onClick={() => {
+                                if (!screenLaunchLink || isExpired) {
+                                  void generateScreenLaunchLink('screen');
+                                } else {
+                                  copyToClipboard(screenLaunchLink.launchUrl, 'screen');
+                                }
+                              }}
+                              className="btn-secondary !py-1.5 !px-3 !min-h-[34px] text-xs"
+                            >
+                              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                              {copiedKey === 'screen' ? t.host.copied : t.host.copyLink}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={screenLaunchLinkBusy}
+                              onClick={() => void generateScreenLaunchLink()}
+                              className="btn-secondary !py-1.5 !px-2.5 !min-h-[34px] text-xs"
+                            >
+                              <RotateCcw className={`w-3.5 h-3.5 ${screenLaunchLinkBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+                              {t.host.refreshScreenLink}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="elevated-card p-4 flex items-center justify-between gap-3">
@@ -2633,6 +2823,133 @@ export function HostPage() {
           </ModalDialog>
         );
       })()}
+      {/* MODAL 7C: TV-Style Passwordless Projector Pairing */}
+      <ModalDialog
+        open={pairScreenOpen}
+        onClose={() => setPairScreenOpen(false)}
+        title={t.host.pairScreenTitle}
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-[var(--text-secondary)] m-0">
+            {t.host.pairScreenDesc}
+          </p>
+          <form onSubmit={handleApproveScreenPair} className="space-y-3">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="host-pair-screen-code" className="text-xs font-extrabold uppercase">
+                {t.host.pairScreenCodeLabel}
+              </label>
+              <input
+                id="host-pair-screen-code"
+                type="text"
+                required
+                maxLength={7}
+                autoComplete="off"
+                value={pairScreenCode}
+                onChange={(e) => {
+                  setPairScreenCode(e.target.value.toUpperCase());
+                  setPairScreenError(null);
+                  setPairScreenSuccess(false);
+                }}
+                placeholder="K7P-4XM"
+                className="text-center font-mono text-2xl font-black tracking-widest uppercase"
+              />
+            </div>
+
+            {pairScreenError && (
+              <div role="alert" className="p-3 rounded-xl bg-[var(--danger-soft)] text-[var(--danger)] text-xs font-bold">
+                {pairScreenError}
+              </div>
+            )}
+            {pairScreenSuccess && (
+              <div role="status" className="p-3 rounded-xl bg-[var(--success-soft)] text-[var(--success)] text-xs font-bold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{t.host.pairScreenApprovedToast}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={pairScreenBusy || pairScreenCode.replace(/[-\s]/g, '').length < 6}
+              className="btn-primary w-full"
+            >
+              <Monitor className="w-4 h-4" aria-hidden="true" />
+              {t.host.pairScreenApproveBtn}
+            </button>
+          </form>
+
+          {(() => {
+            const expiresMs = screenLaunchLink ? Date.parse(screenLaunchLink.expiresAtUtc) : 0;
+            const isExpired = !screenLaunchLink || expiresMs <= linkNowMs;
+            const expiresTimeLabel = screenLaunchLink
+              ? new Date(expiresMs).toLocaleTimeString(lang === 'cs' ? 'cs-CZ' : 'en-US', {
+                  hour: '2-digit',
+                  minute: '2-digit'
+                })
+              : '';
+            return (
+              <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
+                <div className="elevated-card p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold uppercase">
+                    <span className="text-[var(--text-muted)]">{t.host.oneTimeScreenLinkLabel}</span>
+                    {screenLaunchLink && (
+                      <span className={isExpired ? 'text-[var(--warning)]' : 'text-[var(--success)]'}>
+                        {isExpired
+                          ? t.host.oneTimeScreenLinkExpired
+                          : formatTemplate(t.host.oneTimeScreenLinkValidUntil, { time: expiresTimeLabel })}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs font-mono text-[var(--text-secondary)] break-all select-all">
+                    {screenLaunchLink ? screenLaunchLink.launchUrl : t.app.connecting}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      disabled={screenLaunchLinkBusy}
+                      onClick={() => {
+                        if (!screenLaunchLink || isExpired) {
+                          void generateScreenLaunchLink('screen-modal');
+                        } else {
+                          copyToClipboard(screenLaunchLink.launchUrl, 'screen-modal');
+                        }
+                      }}
+                      className="btn-secondary !py-1.5 !px-3 !min-h-[34px] text-xs"
+                    >
+                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      {copiedKey === 'screen-modal' ? t.host.copied : t.host.copyLink}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={screenLaunchLinkBusy}
+                      onClick={() => void generateScreenLaunchLink()}
+                      className="btn-secondary !py-1.5 !px-2.5 !min-h-[34px] text-xs"
+                    >
+                      <RotateCcw className={`w-3.5 h-3.5 ${screenLaunchLinkBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+                      {t.host.refreshScreenLink}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <a
+                    href="/screen"
+                    target="_blank"
+                    rel="noopener"
+                    className="btn-secondary !py-1.5 !px-3 !min-h-[36px] text-xs no-underline"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                    {t.host.openScreenLink}
+                  </a>
+                  <button type="button" onClick={() => setPairScreenOpen(false)} className="btn-secondary !py-1.5 !px-3 !min-h-[36px] text-xs">
+                    {t.app.close}
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      </ModalDialog>
+
       {/* MODAL 8: Safe Load Quiz Package & Language Selector */}
       <ModalDialog
         open={loadQuizOpen}

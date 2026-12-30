@@ -43,6 +43,70 @@ static bool? ParseOptionalBool(string? value)
     return null;
 }
 
+static bool TryHandleCliUtility(string[] cliArgs)
+{
+    if (cliArgs.Length == 0)
+        return false;
+
+    if (cliArgs[0].Equals("--hash-password", StringComparison.OrdinalIgnoreCase))
+    {
+        var password = cliArgs.Length > 1 ? cliArgs[1] : null;
+        if (string.IsNullOrEmpty(password))
+        {
+            Console.Write("Zadejte heslo moderátora (min. 10 znaků): ");
+            if (Console.IsInputRedirected)
+            {
+                password = Console.ReadLine();
+            }
+            else
+            {
+                var sb = new System.Text.StringBuilder();
+                while (true)
+                {
+                    var key = Console.ReadKey(intercept: true);
+                    if (key.Key == ConsoleKey.Enter) { Console.WriteLine(); break; }
+                    if (key.Key == ConsoleKey.Backspace && sb.Length > 0) sb.Length--;
+                    else if (!char.IsControl(key.KeyChar)) sb.Append(key.KeyChar);
+                }
+                password = sb.ToString();
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(password))
+        {
+            Console.Error.WriteLine("Chyba: heslo nesmí být prázdné.");
+            Environment.ExitCode = 1;
+            return true;
+        }
+
+        var hash = JwtTokenService.HashPassword(password.Trim());
+        Console.WriteLine();
+        Console.WriteLine($"QUIZ_HOST_PASSWORD_HASH={hash}");
+        Console.WriteLine();
+        Console.WriteLine("Nastavte tuto proměnnou prostředí na serveru (Render, Docker, systemd, .env).");
+        return true;
+    }
+
+    if (cliArgs[0].Equals("--generate-totp", StringComparison.OrdinalIgnoreCase))
+    {
+        var label = cliArgs.Length > 1 && !string.IsNullOrWhiteSpace(cliArgs[1]) ? cliArgs[1].Trim() : "Moderator";
+        var secret = JwtTokenService.GenerateTotpSecret();
+        var uri = JwtTokenService.BuildTotpProvisioningUri(secret, label);
+        Console.WriteLine();
+        Console.WriteLine($"QUIZ_HOST_TOTP_SECRET={secret}");
+        Console.WriteLine($"otpauth URI (pro Google Authenticator / Bitwarden / 1Password):");
+        Console.WriteLine(uri);
+        Console.WriteLine();
+        Console.WriteLine("Přidejte tajný klíč do autentikátoru a nastavte QUIZ_HOST_TOTP_SECRET na serveru.");
+        return true;
+    }
+
+    return false;
+}
+
+if (TryHandleCliUtility(args))
+    return;
+
 var webRoot = ResolveWebRoot();
 var builder = webRoot is not null
     ? WebApplication.CreateBuilder(new WebApplicationOptions { Args = args, WebRootPath = webRoot })
@@ -188,6 +252,16 @@ builder.Services.AddRateLimiter(opts =>
             Window = TimeSpan.FromMinutes(1),
             SegmentsPerWindow = 5,
             QueueLimit = 2,
+            AutoReplenishment = true
+        }));
+
+    opts.AddPolicy("screen-poll", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        $"screen-poll:{GetClientIp(ctx)}",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 45,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0,
             AutoReplenishment = true
         }));
 
@@ -422,29 +496,76 @@ app.MapPost("/api/security/csp-report", async (HttpRequest request, ILoggerFacto
     return Results.NoContent();
 }).RequireRateLimiting("csp-report");
 
-app.MapPost("/api/auth/host", (HostLoginRequest req, JwtTokenService tokens) =>
+app.MapGet("/api/auth/host-config", (JwtTokenService tokens) =>
+    Results.Ok(new HostAuthConfigResponse(tokens.IsTotpEnabled, tokens.AllowScreenPasswordLogin)));
+
+app.MapPost("/api/auth/host", (HostLoginRequest req, JwtTokenService tokens, HttpResponse response) =>
 {
-    if (!tokens.VerifyHostPin(req.Pin))
-        return Results.Json(new { error = "Nesprávný PIN moderátora." }, statusCode: StatusCodes.Status401Unauthorized);
+    var auth = tokens.AuthenticateHost(req.EffectivePassword, req.TotpCode);
+    if (!auth.Success)
+    {
+        if (auth.IsLockedOut)
+        {
+            response.Headers["Retry-After"] = auth.RetryAfterSeconds.ToString();
+            return Results.Json(
+                new { error = auth.Error, retryAfterSeconds = auth.RetryAfterSeconds },
+                statusCode: StatusCodes.Status429TooManyRequests);
+        }
+
+        return Results.Json(
+            new { error = auth.Error ?? "Nesprávné heslo moderátora." },
+            statusCode: StatusCodes.Status401Unauthorized);
+    }
 
     var (jwt, expires) = tokens.IssueToken(QuizRoles.Host);
     return Results.Ok(new AuthTokenResponse(jwt, QuizRoles.Host, null, null, expires));
 }).RequireRateLimiting("auth-strict");
 
-app.MapPost("/api/auth/screen", (ScreenPairRequest req, JwtTokenService tokens) =>
+app.MapPost("/api/auth/screen", (ScreenPairRequest req, JwtTokenService tokens, HttpResponse response) =>
 {
-    var authorized = !string.IsNullOrWhiteSpace(req.LaunchToken)
-        ? tokens.ConsumeScreenLaunchToken(req.LaunchToken)
-        : tokens.VerifyHostPin(req.Pin);
+    if (!string.IsNullOrWhiteSpace(req.LaunchToken))
+    {
+        if (!tokens.ConsumeScreenLaunchToken(req.LaunchToken))
+            return Results.Json(
+                new { error = "Jednorázový odkaz pro projektor je neplatný nebo již vypršel." },
+                statusCode: StatusCodes.Status401Unauthorized);
 
-    if (!authorized)
+        var (launchJwt, launchExpires) = tokens.IssueToken(QuizRoles.Screen);
+        return Results.Ok(new AuthTokenResponse(launchJwt, QuizRoles.Screen, null, null, launchExpires));
+    }
+
+    if (!tokens.AllowScreenPasswordLogin)
+    {
         return Results.Json(
-            new { error = "Nesprávný PIN moderátora nebo neplatný jednorázový odkaz pro projektor." },
+            new { error = "Přímé přihlášení heslem na projektoru je z bezpečnostních důvodů vypnuto. Spárujte projektor párovacím kódem nebo jednorázovým odkazem z /host." },
             statusCode: StatusCodes.Status401Unauthorized);
+    }
+
+    var auth = tokens.AuthenticateHost(req.EffectivePassword);
+    if (!auth.Success)
+    {
+        if (auth.IsLockedOut)
+        {
+            response.Headers["Retry-After"] = auth.RetryAfterSeconds.ToString();
+            return Results.Json(
+                new { error = auth.Error, retryAfterSeconds = auth.RetryAfterSeconds },
+                statusCode: StatusCodes.Status429TooManyRequests);
+        }
+        return Results.Json(
+            new { error = auth.Error ?? "Nesprávné heslo moderátora." },
+            statusCode: StatusCodes.Status401Unauthorized);
+    }
 
     var (jwt, expires) = tokens.IssueToken(QuizRoles.Screen);
     return Results.Ok(new AuthTokenResponse(jwt, QuizRoles.Screen, null, null, expires));
 }).RequireRateLimiting("auth-strict");
+
+// TV-style passwordless device pairing for /screen (projector shows 6-char code, /host approves it)
+app.MapPost("/api/auth/screen/pair-request", (JwtTokenService tokens) =>
+    Results.Ok(tokens.CreateScreenPairingRequest())).RequireRateLimiting("auth-strict");
+
+app.MapGet("/api/auth/screen/pair-status/{requestId}", (string requestId, JwtTokenService tokens) =>
+    Results.Ok(tokens.PollScreenPairingStatus(requestId))).RequireRateLimiting("screen-poll");
 
 app.MapPost("/api/auth/logout", (HttpResponse response) =>
 {
@@ -686,12 +807,21 @@ hostApi.MapPost("/screen/token", (JwtTokenService tokens) =>
     return Results.Ok(new AuthTokenResponse(jwt, QuizRoles.Screen, null, null, expires));
 });
 
-// Creates a single-use, 5-minute launch URL for opening /screen on another computer/TV without typing PIN
+// Creates a single-use, 5-minute launch URL for opening /screen on another computer/TV without typing password
 hostApi.MapPost("/screen/launch-link", (GameEngineService engine, JwtTokenService tokens) =>
 {
     var (launchToken, expires) = tokens.CreateScreenLaunchToken();
     var launchUrl = $"{engine.PublicBaseUrl}/screen?launch={Uri.EscapeDataString(launchToken)}";
     return Results.Ok(new ScreenLaunchLinkResponse(launchToken, launchUrl, expires));
+});
+
+// Approves a TV-style 6-char pairing code displayed on /screen
+hostApi.MapPost("/screen/approve-pair", (ScreenPairApproveRequest req, JwtTokenService tokens) =>
+{
+    var (success, error) = tokens.ApproveScreenPairingRequest(req.PairingCode);
+    return success
+        ? Results.Ok(new OperationResult(true))
+        : Results.BadRequest(new { error = error ?? "Nepodařilo se spárovat projektor." });
 });
 
 hostApi.MapPost("/players/message", async (SendPlayerMessageRequest req, GameEngineService engine) =>
@@ -883,21 +1013,30 @@ app.Lifetime.ApplicationStarted.Register(() =>
     var caHintLine = resolvedTlsCert?.CaCertificatePemPath is not null
         ? $"\n  Lokální CA certifikát: {resolvedTlsCert.CaCertificatePemPath}"
         : string.Empty;
+    var hostAuthLine = tokens.NewlyGeneratedBootstrapPassword is not null
+        ? $"  Heslo moderátora     : {tokens.NewlyGeneratedBootstrapPassword}  (vygenerováno 1× – uložte si jej, příště se nevypíše!)"
+        : $"  Heslo moderátora     : chráněno ({tokens.PasswordSourceDescription})";
+    var totpInfoLine = tokens.IsTotpEnabled
+        ? "  Host 2FA (TOTP)      : aktivní (vyžadován 6místný kód z autentikátoru)"
+        : "  Host 2FA (TOTP)      : neaktivní (volitelně nastavte QUIZ_HOST_TOTP_SECRET)";
 
     logger.LogInformation("""
 
         ============================================================
           PubQuiz Engine spuštěn!
           Lokální / LAN adresa : {BaseUrl}
-          Moderátor (/host)    : {HostUrl}  | PIN: {HostPin}
-          Projektor (/screen)  : {ScreenUrl}  (stejný PIN jako moderátor)
+          Moderátor (/host)    : {HostUrl}
+        {HostAuth}
+        {TotpInfo}
+          Projektor (/screen)  : {ScreenUrl}  (párování kódem z /host nebo jednorázový odkaz)
           Hráči (/play)        : {PlayUrl}
         {TlsInfo}{CaHint}
         ============================================================
         """,
         baseUrl,
         $"{baseUrl}/host",
-        tokens.HostPin,
+        hostAuthLine,
+        totpInfoLine,
         $"{baseUrl}/screen",
         $"{baseUrl}/play?join={engine.JoinCode}",
         tlsInfoLine,

@@ -5,7 +5,9 @@ services:
     plan: free
     healthCheckPath: /api/health
     envVars:
-      - key: QUIZ_HOST_PIN
+      - key: QUIZ_HOST_PASSWORD_HASH
+        sync: false
+      - key: QUIZ_HOST_TOTP_SECRET
         sync: false
       - key: QUIZ_JWT_SECRET
         generateValue: true

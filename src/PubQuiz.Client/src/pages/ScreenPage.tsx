@@ -11,7 +11,9 @@ import {
   Lightbulb,
   Lock,
   Maximize2,
+  Monitor,
   PauseCircle,
+  RefreshCw,
   Sparkles,
   Timer,
   Users,
@@ -46,6 +48,15 @@ export function ScreenPage() {
   const [screenPin, setScreenPin] = useState('');
   const [pairError, setPairError] = useState<string | null>(null);
   const [pairing, setPairing] = useState(false);
+  const [allowPasswordFallback, setAllowPasswordFallback] = useState(false);
+  const [showPasswordFallback, setShowPasswordFallback] = useState(false);
+  const [devicePair, setDevicePair] = useState<{
+    requestId: string;
+    pairingCode: string;
+    expiresAtUtc: string;
+  } | null>(null);
+  const [devicePairExpired, setDevicePairExpired] = useState(false);
+  const [requestingCode, setRequestingCode] = useState(false);
 
   const [gameState, setGameState] = useState<GameStateBroadcast | null>(null);
   const [connStatus, setConnStatus] = useState<ConnectionStatus>('disconnected');
@@ -82,7 +93,7 @@ export function ScreenPage() {
         })
         .catch((err) => {
           setSearchParams({}, { replace: true });
-          setPairError(err instanceof Error ? err.message : 'Jednorázový odkaz vypršel nebo byl již použit. Zadejte PIN moderátora.');
+          setPairError(err instanceof Error ? err.message : 'Jednorázový odkaz vypršel nebo byl již použit. Spárujte projektor kódem níže.');
         })
         .finally(() => setPairing(false));
       return;
@@ -108,11 +119,96 @@ export function ScreenPage() {
           setPairError(null);
         })
         .catch(() => {
-          // Host token expired or invalid — fall back cleanly to PIN prompt
+          // Host token expired or invalid — fall back cleanly to TV-style device pairing
         })
         .finally(() => setPairing(false));
     }
   }, [searchParams, setSearchParams, token]);
+
+  // TV-style passwordless device pairing: request a 6-char code and poll until host approves it
+  const requestNewPairingCode = () => {
+    setRequestingCode(true);
+    setDevicePairExpired(false);
+    setPairError(null);
+    api
+      .createScreenPairRequest()
+      .then((req) => {
+        setDevicePair(req);
+      })
+      .catch((err) => {
+        setPairError(err instanceof Error ? err.message : 'Nepodařilo se vygenerovat párovací kód.');
+      })
+      .finally(() => setRequestingCode(false));
+  };
+
+  useEffect(() => {
+    if (token || pairing) return;
+
+    let cancelled = false;
+    api
+      .getHostAuthConfig()
+      .then((cfg) => {
+        if (!cancelled) setAllowPasswordFallback(Boolean(cfg.allowScreenPasswordLogin));
+      })
+      .catch(() => {});
+
+    if (!devicePair && !devicePairExpired && !requestingCode) {
+      setRequestingCode(true);
+      api
+        .createScreenPairRequest()
+        .then((req) => {
+          if (!cancelled) {
+            setDevicePair(req);
+            setDevicePairExpired(false);
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setPairError(err instanceof Error ? err.message : 'Nepodařilo se vygenerovat párovací kód.');
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setRequestingCode(false);
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token, pairing, devicePair, devicePairExpired, requestingCode]);
+
+  useEffect(() => {
+    if (token || !devicePair) return;
+
+    let active = true;
+    const poll = () => {
+      api
+        .pollScreenPairStatus(devicePair.requestId)
+        .then((res) => {
+          if (!active) return;
+          if (res.status === 'approved' && res.auth?.token) {
+            setToken(res.auth.token);
+            setDevicePair(null);
+            setPairError(null);
+            try {
+              localStorage.setItem(SCREEN_TOKEN_KEY, res.auth.token);
+            } catch {}
+          } else if (res.status === 'expired') {
+            setDevicePair(null);
+            setDevicePairExpired(true);
+          }
+        })
+        .catch(() => {
+          // Transient network hiccup — next poll will retry
+        });
+    };
+
+    const timer = window.setInterval(poll, 2500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [token, devicePair]);
 
   // Connect SignalR once paired
   useEffect(() => {
@@ -161,14 +257,15 @@ export function ScreenPage() {
     setPairError(null);
     setPairing(true);
     try {
-      const res = await api.pairScreen({ pin: screenPin.trim() });
+      const res = await api.pairScreen({ password: screenPin.trim(), pin: screenPin.trim() });
       setToken(res.token);
       setScreenPin('');
+      setDevicePair(null);
       try {
         localStorage.setItem(SCREEN_TOKEN_KEY, res.token);
       } catch {}
     } catch (err) {
-      setPairError(err instanceof Error ? err.message : 'Nesprávný PIN moderátora.');
+      setPairError(err instanceof Error ? err.message : 'Nesprávné heslo moderátora.');
     } finally {
       setPairing(false);
     }
@@ -203,42 +300,108 @@ export function ScreenPage() {
 
   // --- Pairing Screen (before JWT is issued) ---
   if (!token) {
+    const formattedCode = devicePair?.pairingCode
+      ? `${devicePair.pairingCode.slice(0, 3)}-${devicePair.pairingCode.slice(3)}`
+      : null;
+
     return (
       <main className="min-h-screen flex items-center justify-center p-6">
-        <div className="surface-card p-8 max-w-md w-full space-y-5">
-          <div className="flex items-center justify-between">
-            <h1 className="text-2xl font-black m-0">{t.auth.screenTitle}</h1>
+        <div className="surface-card p-8 max-w-lg w-full space-y-6">
+          <div className="flex items-center justify-between gap-3">
+            <h1 className="text-2xl font-black m-0 flex items-center gap-2.5">
+              <Monitor className="w-6 h-6 text-[var(--accent)] shrink-0" aria-hidden="true" />
+              <span>{t.auth.screenTitle}</span>
+            </h1>
             <ThemeToggle />
           </div>
-          <p className="text-sm text-[var(--text-secondary)] m-0">{t.auth.screenHint}</p>
-          <form onSubmit={handlePairSubmit} className="space-y-4">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="screen-pin" className="font-semibold text-sm">
-                {t.auth.screenCodeLabel}
-              </label>
-              <input
-                id="screen-pin"
-                name="pin"
-                type="password"
-                inputMode="numeric"
-                autoComplete="current-password"
-                required
-                value={screenPin}
-                onChange={(e) => setScreenPin(e.target.value)}
-                placeholder="••••••"
-                className="tracking-widest font-mono text-center text-2xl font-bold"
-              />
+
+          <p className="text-sm text-[var(--text-secondary)] m-0 leading-relaxed">
+            {t.auth.screenHint}
+          </p>
+
+          {/* TV-style passwordless device pairing code */}
+          <div className="elevated-card p-6 text-center space-y-3 border-2 border-[var(--accent)]/40">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
+              {t.auth.screenPairCodeLabel}
             </div>
-            {pairError && (
-              <div role="alert" className="p-3 rounded-xl bg-[var(--danger-soft)] text-[var(--danger)] text-sm font-semibold flex items-center gap-2">
-                <XCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{pairError}</span>
+            {formattedCode ? (
+              <>
+                <div
+                  className="font-mono text-5xl sm:text-6xl font-black tracking-[0.18em] text-[var(--accent)] select-all py-2"
+                  aria-live="polite"
+                >
+                  {formattedCode}
+                </div>
+                <div className="text-xs font-semibold text-[var(--text-secondary)] flex items-center justify-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-[var(--accent)] animate-pulse" aria-hidden="true" />
+                  <span>{t.auth.screenPairWaiting}</span>
+                </div>
+              </>
+            ) : devicePairExpired ? (
+              <p className="text-sm font-semibold text-[var(--warning)] m-0 py-2">
+                {t.auth.screenPairExpired}
+              </p>
+            ) : (
+              <div className="text-sm font-semibold text-[var(--text-muted)] py-4">
+                {t.app.connecting}
               </div>
             )}
-            <button type="submit" disabled={pairing} className="btn-primary w-full text-lg">
-              {t.auth.screenSubmit}
-            </button>
-          </form>
+
+            <div className="pt-1">
+              <button
+                type="button"
+                disabled={requestingCode}
+                onClick={requestNewPairingCode}
+                className="btn-secondary !py-1.5 !px-3.5 !min-h-[38px] text-xs"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${requestingCode ? 'animate-spin' : ''}`} aria-hidden="true" />
+                {t.auth.screenPairRefresh}
+              </button>
+            </div>
+          </div>
+
+          {pairError && (
+            <div role="alert" className="p-3 rounded-xl bg-[var(--danger-soft)] text-[var(--danger)] text-sm font-semibold flex items-center gap-2">
+              <XCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{pairError}</span>
+            </div>
+          )}
+
+          {allowPasswordFallback && (
+            <div className="pt-2 border-t border-[var(--border-subtle)] space-y-3">
+              {!showPasswordFallback ? (
+                <button
+                  type="button"
+                  onClick={() => setShowPasswordFallback(true)}
+                  className="btn-secondary w-full text-sm"
+                >
+                  {t.auth.screenPasswordFallbackToggle}
+                </button>
+              ) : (
+                <form onSubmit={handlePairSubmit} className="space-y-3">
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="screen-pin" className="font-semibold text-sm">
+                      {t.auth.screenCodeLabel}
+                    </label>
+                    <input
+                      id="screen-pin"
+                      name="password"
+                      type="password"
+                      autoComplete="current-password"
+                      required
+                      value={screenPin}
+                      onChange={(e) => setScreenPin(e.target.value)}
+                      placeholder="••••••••••••"
+                      className="tracking-wider font-mono text-center text-lg font-bold"
+                    />
+                  </div>
+                  <button type="submit" disabled={pairing} className="btn-primary w-full">
+                    {t.auth.screenSubmit}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
         </div>
       </main>
     );

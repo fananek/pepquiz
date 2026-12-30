@@ -1444,6 +1444,208 @@ public sealed class GameEngineIntegrationTests : IDisposable
         Assert.Empty((await engine.BuildSnapshotAsync(QuizRoles.Host)).HostTeams!);
     }
 
+    [Fact]
+    public void HostAuth_Pbkdf2HashingBootstrapAndLegacyMigration()
+    {
+        var stateDir = Path.Combine(_tempRoot, "state-bootstrap");
+        Directory.CreateDirectory(stateDir);
+        var env = new FakeHostEnvironment(_tempRoot);
+
+        // 1. First boot with no configured password -> generates strong password once and stores ONLY PBKDF2 hash
+        var opts1 = Options.Create(new PubQuizOptions
+        {
+            QuizzesDirectory = Path.Combine(_tempRoot, "quizzes"),
+            StateDirectory = stateDir,
+            JwtSecret = "unit-test-super-secret-key-at-least-32-chars!"
+        });
+        var tokens1 = new JwtTokenService(opts1, env);
+        var bootstrapPw = tokens1.NewlyGeneratedBootstrapPassword;
+        Assert.NotNull(bootstrapPw);
+        Assert.Equal(19, bootstrapPw!.Length); // XXXX-XXXX-XXXX-XXXX
+        Assert.True(tokens1.VerifyHostPassword(bootstrapPw));
+        Assert.False(tokens1.VerifyHostPassword("wrong-password"));
+
+        var secretsJson = File.ReadAllText(Path.Combine(stateDir, "runtime-secrets.json"));
+        Assert.Contains("pbkdf2-sha256$", secretsJson, StringComparison.Ordinal);
+        Assert.DoesNotContain(bootstrapPw, secretsJson, StringComparison.Ordinal);
+
+        // 2. Second boot -> bootstrap password is NOT printed again, but still verifies cleanly
+        var tokens2 = new JwtTokenService(opts1, env);
+        Assert.Null(tokens2.NewlyGeneratedBootstrapPassword);
+        Assert.True(tokens2.VerifyHostPassword(bootstrapPw));
+
+        // 3. Pre-hashed HostPasswordHash option works & invalid hash format fails fast
+        var preHash = JwtTokenService.HashPassword("Correct-Horse-Battery-Staple!", iterations: 50_000);
+        var optsHash = Options.Create(new PubQuizOptions
+        {
+            QuizzesDirectory = Path.Combine(_tempRoot, "quizzes"),
+            StateDirectory = stateDir,
+            HostPasswordHash = preHash,
+            JwtSecret = "unit-test-super-secret-key-at-least-32-chars!"
+        });
+        var tokensHash = new JwtTokenService(optsHash, env);
+        Assert.True(tokensHash.VerifyHostPassword("Correct-Horse-Battery-Staple!"));
+        Assert.False(tokensHash.VerifyHostPassword(bootstrapPw));
+
+        var badHashOpts = Options.Create(new PubQuizOptions
+        {
+            QuizzesDirectory = Path.Combine(_tempRoot, "quizzes"),
+            StateDirectory = stateDir,
+            HostPasswordHash = "not-a-valid-hash",
+            JwtSecret = "unit-test-super-secret-key-at-least-32-chars!"
+        });
+        Assert.Throws<InvalidOperationException>(() => new JwtTokenService(badHashOpts, env));
+
+        // 4. Legacy plaintext HostPin in runtime-secrets.json is automatically migrated to PBKDF2 hash
+        var legacyDir = Path.Combine(_tempRoot, "state-legacy");
+        Directory.CreateDirectory(legacyDir);
+        var legacyFile = Path.Combine(legacyDir, "runtime-secrets.json");
+        File.WriteAllText(legacyFile, """{"JwtSecret":"legacy-secret-at-least-32-characters-long!","HostPin":"654321"}""");
+
+        var legacyOpts = Options.Create(new PubQuizOptions
+        {
+            QuizzesDirectory = Path.Combine(_tempRoot, "quizzes"),
+            StateDirectory = legacyDir
+        });
+        var legacyTokens = new JwtTokenService(legacyOpts, env);
+        Assert.True(legacyTokens.VerifyHostPassword("654321"));
+        Assert.Null(legacyTokens.NewlyGeneratedBootstrapPassword);
+
+        var migratedJson = File.ReadAllText(legacyFile);
+        Assert.Contains("pbkdf2-sha256$", migratedJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("654321", migratedJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void HostAuth_GlobalLockoutTriggersBackoffAndResetsOnValidLogin()
+    {
+        var (_, tokens) = CreateEngine();
+        var t0 = new DateTimeOffset(2026, 6, 1, 18, 0, 0, TimeSpan.Zero);
+
+        // First 4 failures -> 401 without lockout
+        for (var i = 0; i < 4; i++)
+        {
+            var fail = tokens.AuthenticateHost("wrong", nowUtc: t0.AddSeconds(i));
+            Assert.False(fail.Success);
+            Assert.False(fail.IsLockedOut);
+        }
+
+        // 5th failure -> triggers 15-second global lockout
+        var fifth = tokens.AuthenticateHost("wrong", nowUtc: t0.AddSeconds(4));
+        Assert.False(fifth.Success);
+        Assert.True(fifth.IsLockedOut);
+        Assert.Equal(15, fifth.RetryAfterSeconds);
+
+        // Even the valid password is blocked during lockout
+        var blocked = tokens.AuthenticateHost("123456", nowUtc: t0.AddSeconds(10));
+        Assert.False(blocked.Success);
+        Assert.True(blocked.IsLockedOut);
+        Assert.True(blocked.RetryAfterSeconds > 0);
+
+        // After cooldown expires -> valid password succeeds and resets streak
+        var ok = tokens.AuthenticateHost("123456", nowUtc: t0.AddSeconds(20));
+        Assert.True(ok.Success);
+        Assert.False(ok.IsLockedOut);
+
+        var singleFailAfterReset = tokens.AuthenticateHost("wrong", nowUtc: t0.AddSeconds(21));
+        Assert.False(singleFailAfterReset.Success);
+        Assert.False(singleFailAfterReset.IsLockedOut);
+    }
+
+    [Fact]
+    public void HostAuth_TotpRfc6238VerificationAndReplayProtection()
+    {
+        // Official RFC 6238 SHA-1 test vector: ASCII "12345678901234567890"
+        var rfcSecretBytes = System.Text.Encoding.ASCII.GetBytes("12345678901234567890");
+        Assert.Equal("287082", JwtTokenService.ComputeTotpCode(rfcSecretBytes, 59L / 30));
+        Assert.Equal("081804", JwtTokenService.ComputeTotpCode(rfcSecretBytes, 1111111109L / 30));
+
+        // Round-trip Base32 secret + live AuthenticateHost with replay protection
+        var base32Secret = JwtTokenService.GenerateTotpSecret();
+        var decoded = JwtTokenService.DecodeBase32(base32Secret);
+        Assert.Equal(20, decoded.Length);
+        var uri = JwtTokenService.BuildTotpProvisioningUri(base32Secret, "Moderator");
+        Assert.StartsWith("otpauth://totp/PubQuiz:Moderator?secret=", uri, StringComparison.Ordinal);
+
+        var env = new FakeHostEnvironment(_tempRoot);
+        var opts = Options.Create(new PubQuizOptions
+        {
+            QuizzesDirectory = Path.Combine(_tempRoot, "quizzes"),
+            StateDirectory = Path.Combine(_tempRoot, "state"),
+            HostPassword = "SuperStrongPassphrase!2026",
+            HostTotpSecret = base32Secret,
+            JwtSecret = "unit-test-super-secret-key-at-least-32-chars!"
+        });
+        var tokens = new JwtTokenService(opts, env);
+        Assert.True(tokens.IsTotpEnabled);
+
+        var now = new DateTimeOffset(2026, 6, 1, 19, 0, 10, TimeSpan.Zero);
+        var step = now.ToUnixTimeSeconds() / 30;
+        var validCode = JwtTokenService.ComputeTotpCode(decoded, step);
+
+        // Missing or wrong TOTP fails even with correct password
+        Assert.False(tokens.AuthenticateHost("SuperStrongPassphrase!2026", null, now).Success);
+        Assert.False(tokens.AuthenticateHost("SuperStrongPassphrase!2026", "000000", now).Success);
+
+        // Valid password + valid TOTP succeeds once
+        Assert.True(tokens.AuthenticateHost("SuperStrongPassphrase!2026", validCode, now).Success);
+
+        // Replaying the exact same TOTP code within the same 30s window is blocked!
+        Assert.False(tokens.AuthenticateHost("SuperStrongPassphrase!2026", validCode, now.AddSeconds(5)).Success);
+
+        // Next 30s step succeeds cleanly
+        var nextNow = now.AddSeconds(30);
+        var nextCode = JwtTokenService.ComputeTotpCode(decoded, nextNow.ToUnixTimeSeconds() / 30);
+        Assert.True(tokens.AuthenticateHost("SuperStrongPassphrase!2026", nextCode, nextNow).Success);
+    }
+
+    [Fact]
+    public void ScreenDevicePairing_ApproveOnceAndConsumeCleanly()
+    {
+        var (_, tokens) = CreateEngine();
+
+        var pairReq = tokens.CreateScreenPairingRequest(TimeSpan.FromMinutes(5));
+        Assert.Equal(6, pairReq.PairingCode.Length);
+        Assert.False(string.IsNullOrWhiteSpace(pairReq.RequestId));
+
+        // Before host approval -> pending, no token issued
+        var pending = tokens.PollScreenPairingStatus(pairReq.RequestId);
+        Assert.Equal("pending", pending.Status);
+        Assert.Null(pending.Auth);
+
+        // Wrong code fails
+        var (badOk, _) = tokens.ApproveScreenPairingRequest("ZZZZZZ");
+        Assert.False(badOk);
+
+        // Valid code (even formatted with hyphen & lowercase) succeeds
+        var formatted = $"{pairReq.PairingCode[..3]}-{pairReq.PairingCode[3..]}".ToLowerInvariant();
+        var (ok, err) = tokens.ApproveScreenPairingRequest(formatted);
+        Assert.True(ok, err);
+
+        // Duplicate approval of already-approved code is rejected
+        var (dupOk, _) = tokens.ApproveScreenPairingRequest(pairReq.PairingCode);
+        Assert.False(dupOk);
+
+        // First poll receives valid Screen JWT
+        var approved = tokens.PollScreenPairingStatus(pairReq.RequestId);
+        Assert.Equal("approved", approved.Status);
+        Assert.NotNull(approved.Auth);
+        Assert.Equal(QuizRoles.Screen, approved.Auth!.Role);
+        var principal = tokens.ValidateToken(approved.Auth.Token);
+        Assert.NotNull(principal);
+        Assert.True(principal!.IsInRole(QuizRoles.Screen));
+
+        // Second poll returns expired (single delivery!)
+        var consumed = tokens.PollScreenPairingStatus(pairReq.RequestId);
+        Assert.Equal("expired", consumed.Status);
+        Assert.Null(consumed.Auth);
+
+        // Expired request cannot be approved or polled
+        var expiredReq = tokens.CreateScreenPairingRequest(TimeSpan.FromMilliseconds(-1));
+        Assert.False(tokens.ApproveScreenPairingRequest(expiredReq.PairingCode).Success);
+        Assert.Equal("expired", tokens.PollScreenPairingStatus(expiredReq.RequestId).Status);
+    }
+
     private static void WriteZipText(ZipArchive archive, string entryName, string content)
     {
         var entry = archive.CreateEntry(entryName);
