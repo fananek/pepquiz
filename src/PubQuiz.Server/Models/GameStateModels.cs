@@ -186,7 +186,8 @@ public sealed record LeaderboardEntryDto(
     int LastQuestionDelta,
     bool IsConnected,
     int JokersRemaining,
-    int CorrectCount
+    int CorrectCount,
+    int LastRoundDelta = 0
 );
 
 public sealed record EveningStatisticsDto(

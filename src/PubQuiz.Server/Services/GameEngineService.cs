@@ -2356,15 +2356,77 @@ public sealed class GameEngineService : IDisposable
             .ThenBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
 
+        // Compute per-round delta for the active/just-completed round (the latest round with applied answers)
+        QuizRound? deltaRound = null;
+        if (_loadedQuiz is not null && _loadedQuiz.Rounds.Count > 0)
+        {
+            var startIdx = _session.CurrentRoundIndex >= 0
+                ? Math.Min(_session.CurrentRoundIndex, _loadedQuiz.Rounds.Count - 1)
+                : _loadedQuiz.Rounds.Count - 1;
+            for (var rIdx = startIdx; rIdx >= 0; rIdx--)
+            {
+                var candidateRound = _loadedQuiz.Rounds[rIdx];
+                var hasAppliedInRound = candidateRound.Questions.Any(q =>
+                    _session.AnswersByQuestion.TryGetValue(q.Id, out var qMap) &&
+                    qMap.Values.Any(rec => rec.PointsApplied));
+                if (hasAppliedInRound)
+                {
+                    deltaRound = candidateRound;
+                    break;
+                }
+            }
+        }
+
+        var roundDeltaByTeam = new Dictionary<string, int>(sortedTeams.Count, StringComparer.Ordinal);
+        var roundCorrectByTeam = new Dictionary<string, int>(sortedTeams.Count, StringComparer.Ordinal);
+        if (deltaRound is not null)
+        {
+            foreach (var t in sortedTeams)
+            {
+                var rDelta = 0;
+                var rCorrect = 0;
+                foreach (var rq in deltaRound.Questions)
+                {
+                    if (_session.AnswersByQuestion.TryGetValue(rq.Id, out var roundQMap) &&
+                        roundQMap.TryGetValue(t.Id, out var rRec) &&
+                        rRec.PointsApplied)
+                    {
+                        rDelta += rRec.TotalPointsAwarded;
+                        if (rRec.FinalEvaluation == AnswerEvaluation.Correct)
+                            rCorrect++;
+                    }
+                }
+                roundDeltaByTeam[t.Id] = rDelta;
+                roundCorrectByTeam[t.Id] = rCorrect;
+            }
+        }
+
+        // Compute ranks before the latest completed round so rank arrows reflect whole-round movement
+        Dictionary<string, int>? preRoundRanks = null;
+        if (deltaRound is not null && sortedTeams.Any(t => (t.Score - roundDeltaByTeam.GetValueOrDefault(t.Id)) != 0))
+        {
+            preRoundRanks = sortedTeams
+                .OrderByDescending(t => t.Score - roundDeltaByTeam.GetValueOrDefault(t.Id))
+                .ThenByDescending(t => t.CorrectCount - roundCorrectByTeam.GetValueOrDefault(t.Id))
+                .ThenBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase)
+                .Select((t, idx) => (t.Id, Rank: idx + 1))
+                .ToDictionary(x => x.Id, x => x.Rank, StringComparer.Ordinal);
+        }
+
         var leaderboard = new List<LeaderboardEntryDto>(sortedTeams.Count);
         for (var i = 0; i < sortedTeams.Count; i++)
         {
             var t = sortedTeams[i];
             var rank = i + 1;
-            var prevRank = _previousRanks.TryGetValue(t.Id, out var pr) ? pr : rank;
+            var prevRank = preRoundRanks is not null && preRoundRanks.TryGetValue(t.Id, out var prRound)
+                ? prRound
+                : deltaRound is not null
+                    ? rank
+                    : _previousRanks.TryGetValue(t.Id, out var pr) ? pr : rank;
             var lastDelta = currentAnswers.TryGetValue(t.Id, out var rec) && rec.PointsApplied
                 ? rec.TotalPointsAwarded
                 : 0;
+            var roundDelta = roundDeltaByTeam.GetValueOrDefault(t.Id);
             leaderboard.Add(new LeaderboardEntryDto(
                 t.Id,
                 t.Name,
@@ -2376,7 +2438,8 @@ public sealed class GameEngineService : IDisposable
                 lastDelta,
                 t.IsConnected,
                 Math.Max(0, jokerCount - CountUsedOrCommittedJokersUnlocked(t)),
-                t.CorrectCount
+                t.CorrectCount,
+                roundDelta
             ));
         }
 

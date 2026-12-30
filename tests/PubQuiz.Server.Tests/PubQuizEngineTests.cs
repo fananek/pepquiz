@@ -1646,6 +1646,71 @@ public sealed class GameEngineIntegrationTests : IDisposable
         Assert.Equal("expired", tokens.PollScreenPairingStatus(expiredReq.RequestId).Status);
     }
 
+    [Fact]
+    public async Task Leaderboard_ReportsCompletedRoundDeltaAndWholeRoundRankChange()
+    {
+        var (engine, _) = CreateEngine();
+        using var _d = engine;
+
+        await engine.LoadQuizAsync("test-quiz");
+        var (_, teamA, _) = await engine.JoinOrReconnectTeamAsync(engine.JoinCode, "Alfa", "owl", "#b45309", null);
+        var (_, teamB, _) = await engine.JoinOrReconnectTeamAsync(engine.JoinCode, "Beta", "fox", "#059669", null);
+        await engine.RegisterTeamConnectionAsync(teamA!.Id, "conn-a");
+        await engine.RegisterTeamConnectionAsync(teamB!.Id, "conn-b");
+
+        // Round 1 (2 questions): Team A answers BOTH correctly, Team B answers only Q1 correctly
+        await engine.StartQuestionAsync(0, 0, autoStartOverride: true);
+        await engine.SubmitAnswerAsync(teamA.Id, new SubmitAnswerRequest("r1-q1", "s1", "Praha", null, false));
+        await engine.SubmitAnswerAsync(teamB.Id, new SubmitAnswerRequest("r1-q1", "s2", "Praha", null, false));
+        await engine.RevealAnswerAsync();
+        var afterR1Q1 = await engine.BuildSnapshotAsync(QuizRoles.Screen);
+        var q1ScoreA = afterR1Q1.Leaderboard.Single(e => e.TeamId == teamA.Id).Score;
+
+        await engine.StartQuestionAsync(0, 1, autoStartOverride: true);
+        await engine.SubmitAnswerAsync(teamA.Id, new SubmitAnswerRequest("r1-q2", "s3", "Jaroslav Hašek", null, false));
+        await engine.SubmitAnswerAsync(teamB.Id, new SubmitAnswerRequest("r1-q2", "s4", "Špatně", null, false));
+        await engine.RevealAnswerAsync();
+
+        await engine.ShowLeaderboardAsync();
+        var lbAfterR1 = await engine.BuildSnapshotAsync(QuizRoles.Screen);
+        var entryA1 = lbAfterR1.Leaderboard.Single(e => e.TeamId == teamA.Id);
+        var entryB1 = lbAfterR1.Leaderboard.Single(e => e.TeamId == teamB.Id);
+
+        // LastRoundDelta MUST equal the entire Round 1 total (Q1 + Q2), NOT just Q2's LastQuestionDelta!
+        Assert.Equal(entryA1.Score, entryA1.LastRoundDelta);
+        Assert.True(entryA1.LastRoundDelta > entryA1.LastQuestionDelta);
+        Assert.Equal(q1ScoreA + entryA1.LastQuestionDelta, entryA1.LastRoundDelta);
+        Assert.Equal(entryB1.Score, entryB1.LastRoundDelta);
+        Assert.Equal(0, entryB1.LastQuestionDelta);
+        Assert.True(entryB1.LastRoundDelta > 0);
+        Assert.Equal(1, entryA1.Rank);
+        Assert.Equal(2, entryB1.Rank);
+
+        // Entering Round 2 Intro (before Round 2 has any scored questions) still preserves Round 1 delta
+        await engine.StartRoundIntroAsync(1);
+        var introR2 = await engine.BuildSnapshotAsync(QuizRoles.Screen);
+        Assert.Equal(entryA1.LastRoundDelta, introR2.Leaderboard.Single(e => e.TeamId == teamA.Id).LastRoundDelta);
+
+        // Round 2 (Final, 2x multiplier): Team B answers Q1 correctly (2200) and overtakes Team A (0)
+        await engine.StartQuestionAsync(1, 0, autoStartOverride: true);
+        await engine.SubmitAnswerAsync(teamA.Id, new SubmitAnswerRequest("f-q1", "s5", "B", null, false));
+        await engine.SubmitAnswerAsync(teamB.Id, new SubmitAnswerRequest("f-q1", "s6", "A", null, false));
+        await engine.RevealAnswerAsync();
+        await engine.ShowLeaderboardAsync();
+
+        var lbAfterR2 = await engine.BuildSnapshotAsync(QuizRoles.Screen);
+        var entryA2 = lbAfterR2.Leaderboard.Single(e => e.TeamId == teamA.Id);
+        var entryB2 = lbAfterR2.Leaderboard.Single(e => e.TeamId == teamB.Id);
+
+        Assert.Equal(0, entryA2.LastRoundDelta);
+        Assert.Equal(entryB2.Score - entryB1.Score, entryB2.LastRoundDelta);
+        // Whole-round rank movement: Beta climbed from #2 -> #1, Alfa dropped from #1 -> #2
+        Assert.Equal(2, entryB2.PreviousRank);
+        Assert.Equal(1, entryB2.Rank);
+        Assert.Equal(1, entryA2.PreviousRank);
+        Assert.Equal(2, entryA2.Rank);
+    }
+
     private static void WriteZipText(ZipArchive archive, string entryName, string content)
     {
         var entry = archive.CreateEntry(entryName);

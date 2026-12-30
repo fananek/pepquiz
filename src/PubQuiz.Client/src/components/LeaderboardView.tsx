@@ -148,17 +148,20 @@ export function LeaderboardView({
                   </div>
 
                   <div className="flex items-center gap-3 shrink-0">
-                    {entry.lastQuestionDelta !== 0 && (
+                    {entry.lastRoundDelta !== 0 && (
                       <span
+                        title="Přírůstek bodů za kolo"
                         className={`font-bold tabular-nums px-2.5 py-1 rounded-full ${
                           large ? 'text-base' : 'text-xs'
                         } ${
-                          entry.lastQuestionDelta > 0
+                          entry.lastRoundDelta > 0
                             ? 'bg-[var(--success-soft)] text-[var(--success)]'
                             : 'bg-[var(--danger-soft)] text-[var(--danger)]'
                         }`}
                       >
-                        {entry.lastQuestionDelta > 0 ? `+${entry.lastQuestionDelta}` : entry.lastQuestionDelta}
+                        {entry.lastRoundDelta > 0
+                          ? `+${entry.lastRoundDelta.toLocaleString('cs-CZ')}`
+                          : entry.lastRoundDelta.toLocaleString('cs-CZ')}
                       </span>
                     )}
                     <div

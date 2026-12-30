@@ -115,6 +115,7 @@ export interface LeaderboardEntry {
   previousRank: number;
   rank: number;
   lastQuestionDelta: number;
+  lastRoundDelta: number;
   isConnected: boolean;
   jokersRemaining: number;
   correctCount: number;
