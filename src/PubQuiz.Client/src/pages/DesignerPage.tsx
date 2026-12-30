@@ -1916,107 +1916,162 @@ export function DesignerPage() {
                   </div>
                 )}
 
-                {activeQuestion.type === 'Ordering' && (
-                  <div className="elevated-card p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-extrabold uppercase text-[var(--text-muted)]">
-                        Položky ve SPRÁVNÉM pořadí (1 = první; server je hráčům automaticky zamíchá)
-                      </span>
-                      {(activeQuestion.correctOrder ?? activeQuestion.options ?? []).length < 6 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateQuestion(selection.roundIndex, selection.questionIndex, (q) => {
-                              const list = [...(q.correctOrder ?? q.options ?? []), `Položka ${(q.correctOrder ?? q.options ?? []).length + 1}`];
-                              return { ...q, options: list, correctOrder: list, correctAnswer: list.join(' → ') };
-                            })
-                          }
-                          className="btn-secondary !py-1 !px-2.5 !min-h-[34px] text-xs"
-                        >
-                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                          Přidat položku
-                        </button>
-                      )}
-                    </div>
+                {activeQuestion.type === 'Ordering' && (() => {
+                  const orderedItems = activeQuestion.correctOrder ?? activeQuestion.options ?? [];
+                  const autoCorrectText = orderedItems.join(' → ');
+                  const syncOrderingAnswer = (q: DesignerQuestion, prevOrder: string[], nextOrder: string[]) => {
+                    const prevAuto = prevOrder.join(' → ').trim();
+                    const current = (q.correctAnswer ?? '').trim();
+                    return !current || current === prevAuto ? nextOrder.join(' → ') : q.correctAnswer ?? nextOrder.join(' → ');
+                  };
 
-                    <div className="space-y-2">
-                      {(activeQuestion.correctOrder ?? activeQuestion.options ?? []).map((item, idx, arr) => (
-                        <div key={idx} className="flex items-center gap-2">
-                          <span className="w-7 h-7 rounded-full bg-[var(--accent)] text-[var(--accent-text)] font-black text-xs flex items-center justify-center shrink-0">
-                            {idx + 1}
+                  return (
+                    <div className="elevated-card p-4 space-y-4">
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold uppercase text-[var(--text-muted)]">
+                            Položky ve SPRÁVNÉM pořadí (1 = první; server je hráčům automaticky zamíchá)
                           </span>
-                          <input
-                            type="text"
-                            value={item}
-                            onChange={(e) => {
-                              const next = arr.map((x, i) => (i === idx ? e.target.value : x));
-                              updateQuestion(selection.roundIndex, selection.questionIndex, (q) => ({
-                                ...q,
-                                options: next,
-                                correctOrder: next,
-                                correctAnswer: next.join(' → ')
-                              }));
-                            }}
-                            className="flex-1"
-                          />
+                          {orderedItems.length < 6 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateQuestion(selection.roundIndex, selection.questionIndex, (q) => {
+                                  const prev = q.correctOrder ?? q.options ?? [];
+                                  const list = [...prev, `Položka ${prev.length + 1}`];
+                                  return {
+                                    ...q,
+                                    options: list,
+                                    correctOrder: list,
+                                    correctAnswer: syncOrderingAnswer(q, prev, list)
+                                  };
+                                })
+                              }
+                              className="btn-secondary !py-1 !px-2.5 !min-h-[34px] text-xs shrink-0"
+                            >
+                              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                              Přidat položku
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="space-y-2">
+                          {orderedItems.map((item, idx, arr) => (
+                            <div key={idx} className="flex items-center gap-2">
+                              <span className="w-7 h-7 rounded-full bg-[var(--accent)] text-[var(--accent-text)] font-black text-xs flex items-center justify-center shrink-0">
+                                {idx + 1}
+                              </span>
+                              <input
+                                type="text"
+                                value={item}
+                                onChange={(e) => {
+                                  const next = arr.map((x, i) => (i === idx ? e.target.value : x));
+                                  updateQuestion(selection.roundIndex, selection.questionIndex, (q) => ({
+                                    ...q,
+                                    options: next,
+                                    correctOrder: next,
+                                    correctAnswer: syncOrderingAnswer(q, arr, next)
+                                  }));
+                                }}
+                                className="flex-1"
+                              />
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                aria-label="Posunout položku výše"
+                                onClick={() => {
+                                  const next = [...arr];
+                                  [next[idx], next[idx - 1]] = [next[idx - 1], next[idx]];
+                                  updateQuestion(selection.roundIndex, selection.questionIndex, (q) => ({
+                                    ...q,
+                                    options: next,
+                                    correctOrder: next,
+                                    correctAnswer: syncOrderingAnswer(q, arr, next)
+                                  }));
+                                }}
+                                className="btn-secondary !p-2"
+                              >
+                                <ArrowUp className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === arr.length - 1}
+                                aria-label="Posunout položku níže"
+                                onClick={() => {
+                                  const next = [...arr];
+                                  [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+                                  updateQuestion(selection.roundIndex, selection.questionIndex, (q) => ({
+                                    ...q,
+                                    options: next,
+                                    correctOrder: next,
+                                    correctAnswer: syncOrderingAnswer(q, arr, next)
+                                  }));
+                                }}
+                                className="btn-secondary !p-2"
+                              >
+                                <ArrowDown className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={arr.length <= 2}
+                                aria-label="Smazat položku"
+                                onClick={() => {
+                                  const next = arr.filter((_, i) => i !== idx);
+                                  updateQuestion(selection.roundIndex, selection.questionIndex, (q) => ({
+                                    ...q,
+                                    options: next,
+                                    correctOrder: next,
+                                    correctAnswer: syncOrderingAnswer(q, arr, next)
+                                  }));
+                                }}
+                                className="btn-secondary !p-2 text-[var(--danger)]"
+                              >
+                                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="pt-3 border-t border-[var(--border-subtle)] space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label htmlFor="q-ord-correct-answer" className="text-xs font-extrabold uppercase">
+                            Zobrazovaná správná odpověď při odhalení (volitelné)
+                          </label>
                           <button
                             type="button"
-                            disabled={idx === 0}
-                            aria-label="Posunout položku výše"
-                            onClick={() => {
-                              const next = [...arr];
-                              [next[idx], next[idx - 1]] = [next[idx - 1], next[idx]];
+                            onClick={() =>
                               updateQuestion(selection.roundIndex, selection.questionIndex, (q) => ({
                                 ...q,
-                                options: next,
-                                correctOrder: next,
-                                correctAnswer: next.join(' → ')
-                              }));
-                            }}
-                            className="btn-secondary !p-2"
+                                correctAnswer: autoCorrectText
+                              }))
+                            }
+                            className="btn-secondary !py-1 !px-2.5 !min-h-[32px] text-xs"
                           >
-                            <ArrowUp className="w-4 h-4" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === arr.length - 1}
-                            aria-label="Posunout položku níže"
-                            onClick={() => {
-                              const next = [...arr];
-                              [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
-                              updateQuestion(selection.roundIndex, selection.questionIndex, (q) => ({
-                                ...q,
-                                options: next,
-                                correctOrder: next,
-                                correctAnswer: next.join(' → ')
-                              }));
-                            }}
-                            className="btn-secondary !p-2"
-                          >
-                            <ArrowDown className="w-4 h-4" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={arr.length <= 2}
-                            aria-label="Smazat položku"
-                            onClick={() => {
-                              const next = arr.filter((_, i) => i !== idx);
-                              updateQuestion(selection.roundIndex, selection.questionIndex, (q) => ({
-                                ...q,
-                                options: next,
-                                correctOrder: next,
-                                correctAnswer: next.join(' → ')
-                              }));
-                            }}
-                            className="btn-secondary !p-2 text-[var(--danger)]"
-                          >
-                            <Trash2 className="w-4 h-4" aria-hidden="true" />
+                            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                            Překopírovat ze zadaných položek
                           </button>
                         </div>
-                      ))}
+                        <textarea
+                          id="q-ord-correct-answer"
+                          rows={2}
+                          value={activeQuestion.correctAnswer ?? autoCorrectText}
+                          onChange={(e) =>
+                            updateQuestion(selection.roundIndex, selection.questionIndex, (q) => ({
+                              ...q,
+                              correctAnswer: e.target.value
+                            }))
+                          }
+                          placeholder={autoCorrectText || 'Položka 1 → Položka 2 → Položka 3'}
+                          className="w-full"
+                        />
+                        <p className="text-xs text-[var(--text-secondary)] m-0 leading-snug">
+                          Hráči během odpovídání vidí pouze položky výše (bez nápověd). Tento text se zobrazí až po odhalení odpovědi na projektoru i na mobilech – hodí se např. pro doplnění letopočtů nebo krátkého vysvětlení (např. „Bleskosvod (1754) → Krevní skupiny (1907) → …“). Ve výchozím stavu se předvyplňuje automaticky z položek výše; pokud pole vymažete, použije se pořadí položek.
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* Per-question timing & scoring overrides: Time -> Grace Period -> Base Points -> Speed Bonus */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

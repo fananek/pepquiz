@@ -2317,8 +2317,9 @@ public sealed class GameEngineService : IDisposable
             }
 
             var correctOrder = question.Type == QuestionType.Ordering ? question.GetEffectiveCorrectOrder() : null;
-            var effectiveCorrectAnswer = question.CorrectAnswer
-                ?? (correctOrder is not null ? string.Join(" → ", correctOrder) : null);
+            var effectiveCorrectAnswer = !string.IsNullOrWhiteSpace(question.CorrectAnswer)
+                ? question.CorrectAnswer
+                : (correctOrder is not null ? string.Join(" → ", correctOrder) : null);
 
             activeQuestionDto = new ActiveQuestionPublicDto(
                 question.Id,

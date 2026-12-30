@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -57,6 +57,7 @@ export function ScreenPage() {
   } | null>(null);
   const [devicePairExpired, setDevicePairExpired] = useState(false);
   const [requestingCode, setRequestingCode] = useState(false);
+  const [autoPairChecked, setAutoPairChecked] = useState(false);
 
   const [gameState, setGameState] = useState<GameStateBroadcast | null>(null);
   const [connStatus, setConnStatus] = useState<ConnectionStatus>('disconnected');
@@ -64,6 +65,8 @@ export function ScreenPage() {
   const [audioUnlocked, setAudioUnlocked] = useState(false);
 
   const autoPairedRef = useRef(false);
+  const pairRequestSeqRef = useRef(0);
+  const autoRequestedPairRef = useRef(false);
 
   useEffect(() => {
     document.title = gameState?.quizTitle
@@ -95,11 +98,17 @@ export function ScreenPage() {
           setSearchParams({}, { replace: true });
           setPairError(err instanceof Error ? err.message : 'Jednorázový odkaz vypršel nebo byl již použit. Spárujte projektor kódem níže.');
         })
-        .finally(() => setPairing(false));
+        .finally(() => {
+          setPairing(false);
+          setAutoPairChecked(true);
+        });
       return;
     }
 
-    if (token) return;
+    if (token) {
+      setAutoPairChecked(true);
+      return;
+    }
 
     let hostToken: string | null = null;
     try {
@@ -121,28 +130,45 @@ export function ScreenPage() {
         .catch(() => {
           // Host token expired or invalid — fall back cleanly to TV-style device pairing
         })
-        .finally(() => setPairing(false));
+        .finally(() => {
+          setPairing(false);
+          setAutoPairChecked(true);
+        });
+      return;
     }
+
+    setAutoPairChecked(true);
   }, [searchParams, setSearchParams, token]);
 
   // TV-style passwordless device pairing: request a 6-char code and poll until host approves it
-  const requestNewPairingCode = () => {
+  const requestNewPairingCode = useCallback(() => {
+    const seq = ++pairRequestSeqRef.current;
     setRequestingCode(true);
     setDevicePairExpired(false);
     setPairError(null);
     api
       .createScreenPairRequest()
       .then((req) => {
+        if (pairRequestSeqRef.current !== seq) return;
         setDevicePair(req);
       })
       .catch((err) => {
+        if (pairRequestSeqRef.current !== seq) return;
         setPairError(err instanceof Error ? err.message : 'Nepodařilo se vygenerovat párovací kód.');
       })
-      .finally(() => setRequestingCode(false));
-  };
+      .finally(() => {
+        if (pairRequestSeqRef.current === seq) {
+          setRequestingCode(false);
+        }
+      });
+  }, []);
 
   useEffect(() => {
-    if (token || pairing) return;
+    if (token) {
+      autoRequestedPairRef.current = false;
+      return;
+    }
+    if (!autoPairChecked || pairing) return;
 
     let cancelled = false;
     api
@@ -152,30 +178,15 @@ export function ScreenPage() {
       })
       .catch(() => {});
 
-    if (!devicePair && !devicePairExpired && !requestingCode) {
-      setRequestingCode(true);
-      api
-        .createScreenPairRequest()
-        .then((req) => {
-          if (!cancelled) {
-            setDevicePair(req);
-            setDevicePairExpired(false);
-          }
-        })
-        .catch((err) => {
-          if (!cancelled) {
-            setPairError(err instanceof Error ? err.message : 'Nepodařilo se vygenerovat párovací kód.');
-          }
-        })
-        .finally(() => {
-          if (!cancelled) setRequestingCode(false);
-        });
+    if (!autoRequestedPairRef.current) {
+      autoRequestedPairRef.current = true;
+      requestNewPairingCode();
     }
 
     return () => {
       cancelled = true;
     };
-  }, [token, pairing, devicePair, devicePairExpired, requestingCode]);
+  }, [token, autoPairChecked, pairing, requestNewPairingCode]);
 
   useEffect(() => {
     if (token || !devicePair) return;
@@ -947,19 +958,27 @@ export function ScreenPage() {
                 </div>
 
                 {q.type === 'Ordering' && q.correctOrder ? (
-                  <ol className="list-none p-0 m-0 flex flex-wrap justify-center gap-3">
-                    {q.correctOrder.map((item, idx) => (
-                      <li
-                        key={idx}
-                        className="px-4 py-2.5 rounded-xl bg-[var(--bg-surface)] border-2 border-[var(--success)] font-extrabold text-xl flex items-center gap-2"
-                      >
-                        <span className="w-7 h-7 rounded-full bg-[var(--success)] text-white text-sm flex items-center justify-center">
-                          {idx + 1}
-                        </span>
-                        <span>{item}</span>
-                      </li>
-                    ))}
-                  </ol>
+                  <div className="space-y-3">
+                    <ol className="list-none p-0 m-0 flex flex-wrap justify-center gap-3">
+                      {q.correctOrder.map((item, idx) => (
+                        <li
+                          key={idx}
+                          className="px-4 py-2.5 rounded-xl bg-[var(--bg-surface)] border-2 border-[var(--success)] font-extrabold text-xl flex items-center gap-2"
+                        >
+                          <span className="w-7 h-7 rounded-full bg-[var(--success)] text-white text-sm flex items-center justify-center">
+                            {idx + 1}
+                          </span>
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ol>
+                    {q.correctAnswer &&
+                      q.correctAnswer.trim() !== q.correctOrder.join(' → ').trim() && (
+                        <p className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] m-0 pt-1">
+                          {q.correctAnswer}
+                        </p>
+                      )}
+                  </div>
                 ) : (
                   <h1 className="text-3xl sm:text-5xl font-black m-0">{q.correctAnswer}</h1>
                 )}
