@@ -62,7 +62,9 @@
           "text": "Jak se jmenuje nejvy\u0161\u0161\u00ED hora Afriky?",
           "correctAnswer": "Kilimand\u017E\u00E1ro",
           "acceptedAnswers": [
-            "Kilimand\u017E\u00E1ro, Kilimanjaro, Uhuru"
+            "Kilimand\u017E\u00E1ro",
+            "Kilimanjaro",
+            "Uhuru"
           ],
           "hostNote": "Le\u017E\u00ED v Tanzanii a m\u011B\u0159\u00ED 5 895 m n. m. Nejvy\u0161\u0161\u00ED bod se jmenuje Uhuru.",
           "timeLimitSeconds": 30

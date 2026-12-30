@@ -47,6 +47,7 @@ import { MediaPlayer } from '../components/MediaPlayer';
 import { LeaderboardView } from '../components/LeaderboardView';
 import { TeamAvatar } from '../components/TeamAvatar';
 import { QrCodeDisplay } from '../components/QrCodeDisplay';
+import { analyzeAcceptedAnswers, formatDelimitersList } from '../utils/acceptedAnswers';
 
 const HOST_TOKEN_KEY = 'pubquiz-host-token';
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
@@ -1894,12 +1895,46 @@ export function HostPage() {
             <textarea id="edit-qtext" rows={2} value={editText} onChange={(e) => setEditText(e.target.value)} />
           </div>
 
-          {q?.type === 'TextInput' && (
-            <div className="flex flex-col gap-1">
-              <label htmlFor="edit-accepted" className="text-xs font-bold">{t.host.editAccepted}</label>
-              <textarea id="edit-accepted" rows={3} value={editAccepted} onChange={(e) => setEditAccepted(e.target.value)} />
-            </div>
-          )}
+          {q?.type === 'TextInput' && (() => {
+            const analysis = analyzeAcceptedAnswers(editAccepted.split('\n'), q.correctAnswer);
+            return (
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="edit-accepted" className="text-xs font-bold">{t.host.editAccepted}</label>
+                <textarea
+                  id="edit-accepted"
+                  rows={3}
+                  value={editAccepted}
+                  onChange={(e) => setEditAccepted(e.target.value)}
+                  className={analysis.hasIssue ? '!border-[var(--warning)]' : undefined}
+                />
+                {analysis.hasIssue && (
+                  <div
+                    role="alert"
+                    className="p-2.5 rounded-xl bg-[var(--warning-soft)] border border-[var(--warning)] text-xs space-y-2"
+                  >
+                    <div className="flex items-start gap-2 text-[var(--warning)] font-bold">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>
+                        {formatTemplate(t.host.editAcceptedSplitWarn, {
+                          delimiters: formatDelimitersList(analysis.delimiters, lang)
+                        })}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setEditAccepted(analysis.suggestedVariants.join('\n'))}
+                      className="btn-primary !py-1 !px-2.5 !min-h-[32px] text-xs"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                      {formatTemplate(t.host.editAcceptedSplitBtn, {
+                        count: analysis.suggestedVariants.length
+                      })}
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           <div className="flex flex-col gap-1">
             <label htmlFor="edit-note" className="text-xs font-bold">{t.host.editHostNote}</label>

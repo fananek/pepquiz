@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
@@ -40,6 +41,11 @@ import { ThemeToggle } from '../components/ThemeToggle';
 import { LanguageSwitcher } from '../components/LanguageSwitcher';
 import { ModalDialog } from '../components/ModalDialog';
 import { MediaPlayer } from '../components/MediaPlayer';
+import {
+  analyzeAcceptedAnswers,
+  formatDelimitersList,
+  type AcceptedAnswersAnalysis
+} from '../utils/acceptedAnswers';
 
 const HOST_TOKEN_KEY = 'pubquiz-host-token';
 
@@ -227,6 +233,7 @@ export function DesignerPage() {
   const [translations, setTranslations] = useState<Record<string, DesignerTranslation>>({});
   const [isNewUnsaved, setIsNewUnsaved] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [dismissedAcceptedSignatures, setDismissedAcceptedSignatures] = useState<Record<string, string>>({});
 
   const [selection, setSelection] = useState<SelectionTarget>({ kind: 'settings' });
   const [saving, setSaving] = useState(false);
@@ -272,6 +279,7 @@ export function DesignerPage() {
         if (firstTr) setActiveTrLang(firstTr);
         setIsNewUnsaved(false);
         setDirty(false);
+        setDismissedAcceptedSignatures({});
         setSelection({ kind: 'settings' });
       } catch (err) {
         setStatusBanner({
@@ -338,6 +346,65 @@ export function DesignerPage() {
     });
     return errs;
   }, [quiz]);
+
+  const acceptedAnswerWarnings = useMemo(() => {
+    if (!quiz) return [];
+    const list: Array<{
+      roundIndex: number;
+      questionIndex: number;
+      questionId: string;
+      signature: string;
+      analysis: AcceptedAnswersAnalysis;
+    }> = [];
+    quiz.rounds.forEach((r, rIdx) => {
+      r.questions.forEach((q, qIdx) => {
+        if (q.type !== 'TextInput') return;
+        const signature = `${q.correctAnswer ?? ''}\u0000${(q.acceptedAnswers ?? []).join('\n')}`;
+        if (dismissedAcceptedSignatures[q.id] === signature) return;
+        const analysis = analyzeAcceptedAnswers(q.acceptedAnswers, q.correctAnswer);
+        if (analysis.hasIssue) {
+          list.push({
+            roundIndex: rIdx,
+            questionIndex: qIdx,
+            questionId: q.id,
+            signature,
+            analysis
+          });
+        }
+      });
+    });
+    return list;
+  }, [quiz, dismissedAcceptedSignatures]);
+
+  const acceptedWarningByKey = useMemo(() => {
+    const map = new Map<string, (typeof acceptedAnswerWarnings)[number]>();
+    for (const w of acceptedAnswerWarnings) {
+      map.set(`${w.roundIndex}:${w.questionIndex}`, w);
+    }
+    return map;
+  }, [acceptedAnswerWarnings]);
+
+  const handleSplitAllAcceptedAnswers = useCallback(() => {
+    if (!quiz || acceptedAnswerWarnings.length === 0) return;
+    const count = acceptedAnswerWarnings.length;
+    mutateQuiz((prev) => ({
+      ...prev,
+      rounds: prev.rounds.map((r, rIdx) => ({
+        ...r,
+        questions: r.questions.map((q, qIdx) => {
+          const w = acceptedWarningByKey.get(`${rIdx}:${qIdx}`);
+          if (!w) return q;
+          return { ...q, acceptedAnswers: w.analysis.suggestedVariants };
+        })
+      }))
+    }));
+    setStatusBanner({
+      kind: 'success',
+      text: `Uznávané varianty byly přeskupeny na samostatné řádky u ${count} ${
+        count === 1 ? 'otázky' : 'otázek'
+      }. Nezapomeňte kvíz uložit.`
+    });
+  }, [quiz, acceptedAnswerWarnings.length, acceptedWarningByKey, mutateQuiz]);
 
   const handleSave = useCallback(
     async (andLaunch = false) => {
@@ -867,7 +934,7 @@ export function DesignerPage() {
       </header>
 
       {/* Status & Validation Banner */}
-      {(statusBanner || validationErrors.length > 0) && (
+      {(statusBanner || validationErrors.length > 0 || acceptedAnswerWarnings.length > 0) && (
         <div className="max-w-[1520px] w-full mx-auto px-4 pt-3">
           {statusBanner && (
             <div
@@ -904,6 +971,48 @@ export function DesignerPage() {
               </span>
             </div>
           )}
+          {acceptedAnswerWarnings.length > 0 && (() => {
+            const first = acceptedAnswerWarnings[0];
+            return (
+              <div
+                role="status"
+                className="mt-2 p-3 rounded-xl bg-[var(--warning-soft)] text-[var(--warning)] border border-[var(--warning)]/40 text-xs font-bold flex flex-wrap items-center justify-between gap-2.5"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    Uznávané varianty na jednom řádku ({acceptedAnswerWarnings.length}{' '}
+                    {acceptedAnswerWarnings.length === 1 ? 'otázka' : acceptedAnswerWarnings.length < 5 ? 'otázky' : 'otázek'}
+                    ): Kolo {first.roundIndex + 1}, otázka {first.questionIndex + 1} – odděleno{' '}
+                    {formatDelimitersList(first.analysis.delimiters, 'cs')}.
+                  </span>
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelection({
+                        kind: 'question',
+                        roundIndex: first.roundIndex,
+                        questionIndex: first.questionIndex
+                      })
+                    }
+                    className="btn-secondary !py-1 !px-2.5 !min-h-[30px] text-xs"
+                  >
+                    Přejít na otázku
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSplitAllAcceptedAnswers}
+                    className="btn-primary !py-1 !px-2.5 !min-h-[30px] text-xs"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                    Přeskupit vše ({acceptedAnswerWarnings.length})
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -1038,6 +1147,7 @@ export function DesignerPage() {
                             selection.roundIndex === rIdx &&
                             selection.questionIndex === qIdx;
                           const typeTag = q.type === 'MultipleChoice' ? 'MC' : q.type === 'TextInput' ? 'TXT' : 'ORD';
+                          const hasAcceptedWarn = acceptedWarningByKey.has(`${rIdx}:${qIdx}`);
                           return (
                             <button
                               key={q.id + qIdx}
@@ -1053,6 +1163,14 @@ export function DesignerPage() {
                                 {qIdx + 1}. {q.text || '(bez textu)'}
                               </span>
                               <span className="inline-flex items-center gap-1 shrink-0 text-[10px] font-mono opacity-85">
+                                {hasAcceptedWarn && (
+                                  <span
+                                    title="Automaticky uznávané varianty vypadají oddělené na jednom řádku"
+                                    className={isQSel ? 'text-current' : 'text-[var(--warning)]'}
+                                  >
+                                    <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </span>
+                                )}
                                 {q.media?.type === 'audio' && <Music className="w-3 h-3" aria-hidden="true" />}
                                 {q.media?.type === 'image' && <ImageIcon className="w-3 h-3" aria-hidden="true" />}
                                 {q.media?.type === 'video' && <Film className="w-3 h-3" aria-hidden="true" />}
@@ -1644,7 +1762,7 @@ export function DesignerPage() {
                       />
                     </div>
 
-                    <div className="flex flex-col gap-1">
+                    <div className="flex flex-col gap-1.5">
                       <label htmlFor="q-txt-accepted" className="text-xs font-extrabold uppercase">
                         Automaticky uznávané varianty (každá na nový řádek)
                       </label>
@@ -1659,7 +1777,74 @@ export function DesignerPage() {
                           }))
                         }
                         placeholder="Např. Queen - Bohemian Rhapsody&#10;Bohemian Rhapsody"
+                        className={
+                          acceptedWarningByKey.has(`${selection.roundIndex}:${selection.questionIndex}`)
+                            ? '!border-[var(--warning)]'
+                            : undefined
+                        }
                       />
+                      {(() => {
+                        const warn = acceptedWarningByKey.get(`${selection.roundIndex}:${selection.questionIndex}`);
+                        if (!warn) return null;
+                        const { analysis, signature } = warn;
+                        return (
+                          <div
+                            role="alert"
+                            className="p-3 rounded-xl bg-[var(--warning-soft)] border border-[var(--warning)] text-xs space-y-2.5"
+                          >
+                            <div className="flex items-start gap-2 text-[var(--warning)]">
+                              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                              <div className="space-y-1">
+                                <div className="font-extrabold">
+                                  Pozor: některé varianty vypadají oddělené {formatDelimitersList(analysis.delimiters, 'cs')} na jednom řádku.
+                                </div>
+                                <div className="text-[var(--text-secondary)] font-medium leading-snug">
+                                  Vyhodnocovač bere každý řádek jako <strong>jednu celou odpověď</strong>. Pokud jde o více samostatných uznávaných variant, musí být každá na vlastním řádku.
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-1.5">
+                              <div className="text-[11px] font-extrabold uppercase text-[var(--text-muted)]">
+                                Navrhované přeskupení ({analysis.suggestedVariants.length} {analysis.suggestedVariants.length === 1 ? 'varianta' : analysis.suggestedVariants.length < 5 ? 'varianty' : 'variant'}):
+                              </div>
+                              <ol className="m-0 pl-4 space-y-0.5 font-mono text-xs text-[var(--text-primary)]">
+                                {analysis.suggestedVariants.map((variant, idx) => (
+                                  <li key={`${variant}-${idx}`}>{variant}</li>
+                                ))}
+                              </ol>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateQuestion(selection.roundIndex, selection.questionIndex, (q) => ({
+                                    ...q,
+                                    acceptedAnswers: analysis.suggestedVariants
+                                  }))
+                                }
+                                className="btn-primary !py-1.5 !px-3 !min-h-[34px] text-xs"
+                              >
+                                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                                Přeskupit na samostatné řádky ({analysis.suggestedVariants.length})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDismissedAcceptedSignatures((prev) => ({
+                                    ...prev,
+                                    [activeQuestion.id]: signature
+                                  }))
+                                }
+                                className="btn-secondary !py-1.5 !px-3 !min-h-[34px] text-xs"
+                              >
+                                Ponechat takto (je to jedna odpověď)
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     {/* Live Typo / Diacritics Tester */}

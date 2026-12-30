@@ -180,6 +180,8 @@ export const cs = {
     editGrace: 'Ochranná doba (s)',
     editText: 'Text otázky',
     editAccepted: 'Uznávané textové odpovědi (každá na nový řádek)',
+    editAcceptedSplitWarn: 'Některé řádky obsahují oddělovač ({delimiters}). Každá uznávaná varianta musí být na samostatném řádku.',
+    editAcceptedSplitBtn: 'Rozdělit na samostatné řádky ({count})',
     editHostNote: 'Poznámka moderátora',
     screenMsgTitle: 'Krátká zpráva na projektor (/screen)',
     screenMsgPlaceholder: 'Např. Krátká technická pauza, hned pokračujeme…',

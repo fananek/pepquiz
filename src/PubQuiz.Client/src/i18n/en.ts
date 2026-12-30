@@ -182,6 +182,8 @@ export const en: TranslationDict = {
     editGrace: 'Grace period (s)',
     editText: 'Question text',
     editAccepted: 'Accepted text answers (one per line)',
+    editAcceptedSplitWarn: 'Some lines contain inline separators ({delimiters}). Each accepted variant must be on its own line.',
+    editAcceptedSplitBtn: 'Split into separate lines ({count})',
     editHostNote: 'Host note',
     screenMsgTitle: 'Short Banner on Projector (/screen)',
     screenMsgPlaceholder: 'e.g. Short technical break, resuming shortly…',
